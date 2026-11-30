@@ -123,6 +123,53 @@ Flags for the wrapper, each also taking the `--flag=value` form:
 
 Every window opens in its own process, and the app stays open until the last window closes.
 
+## Play
+
+Inside NW.js, the map editor's bar has a **Play** button beside Save. It starts the open project as a playtest, the
+way RPG Maker MZ's own test play does: on the NW.js the editor itself runs on, with `test` as the game's first
+argument, so the debug screen (F9) and DevTools (F8) work. Each project plays on a profile of its own under
+`~/.cache/jmz-editor/playtest/`, so a playtest never hands itself to a copy of the game opened some other way.
+
+- Play runs what is on disk. With map edits still unsaved, it asks before starting without them.
+- One playtest per project: a second click while it runs answers "Already running."
+- A playtest outlives the editor, so closing the editor never closes the game.
+
+## Build and install the desktop app
+
+The bundle is the whole editor as one desktop app for Linux: NW.js, the shell, the API and the built UI in one
+folder, which runs on a machine with no Bun, Go or dev server.
+
+From the repo root, with `nw` on the PATH (or `--nwjs <folder>` naming the NW.js to ship):
+
+```bash
+bun run bundle             # builds into release/
+bun run bundle --publish   # and copies the tarball, the installer and versions.json to the builds folder
+```
+
+`--publish-dir <folder>` publishes somewhere other than the builds folder `scripts/bundle/build.ts` names. The
+version is the build's UTC date and time and the commit, with `-dirty` when the tree held uncommitted changes.
+
+On the machine that runs it, install from the builds folder with Bun:
+
+```bash
+bun /path/to/jmz-builds/install.ts
+```
+
+The installer checks the tarball's SHA-256 and tries the new build before switching to it, keeps the build it
+replaced as `previous`, and adds `~/.local/bin/jmz-editor` and a **JMZ Editor** entry to the app menu. Running it
+again with nothing new to install is harmless.
+
+The installed app reads its project from `~/.config/jmz-editor/config.json`, where a leading `~` counts from the home
+folder. `JMZ_PROJECT_ROOT`, when set, outranks it.
+
+```json
+{ "projectRoot": "~/games/your-game", "port": 47380 }
+```
+
+It opens on the map editor at `http://127.0.0.1:47380`, with the data editor one click away in its bar. When it
+can't start, as with a missing project folder or a port already in use, a window names the problem and the log
+under `~/.local/state/jmz-editor/` that holds the rest.
+
 ## Current support by board
 
 Legend:

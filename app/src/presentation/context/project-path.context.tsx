@@ -1,30 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import {
-  defaultProjectRoot,
-  resolveRmmzDataDirectory,
-  toRmmzProjectRootFromPossibleDataPath
-} from '../../constants/PathConstants';
+import { resolveRmmzDataDirectory } from '../../constants/PathConstants';
 import { SystemService } from '@services/SystemService';
-
-const LS_KEY_PROJECT_ROOT = 'rmmzProjectRoot';
-const LS_KEY_LEGACY_DATA_PATH = 'projectPath';
-
-function readInitialProjectRootFromLocalStorage(): string
-{
-  const modern = localStorage.getItem(LS_KEY_PROJECT_ROOT);
-  if (typeof modern === 'string' && modern.trim().length > 0)
-  {
-    return toRmmzProjectRootFromPossibleDataPath(modern.trim());
-  }
-
-  const legacy = localStorage.getItem(LS_KEY_LEGACY_DATA_PATH);
-  if (typeof legacy === 'string' && legacy.trim().length > 0)
-  {
-    return toRmmzProjectRootFromPossibleDataPath(legacy.trim());
-  }
-
-  return defaultProjectRoot;
-}
 
 type ProjectPathValue = {
   /**
@@ -43,18 +19,32 @@ type ProjectPathValue = {
    */
   projectReloadGeneration: number;
   /**
-   * Re-reads {@code .config/config.yaml} (when present), updates {@link projectRoot}, then refreshes system data and all resource providers.
+   * Reads the project afresh from disk: bumps {@link projectReloadGeneration}, which has the system data and every
+   * resource provider fetch again. The root stays as it is.
    */
   reloadProjectFromDisk: () => Promise<void>;
 };
 
 const Ctx = createContext<ProjectPathValue | null>(null);
 
-export function ProjectPathProvider({ children }: { children: React.ReactNode })
+type ProjectPathProviderProps = {
+  /**
+   * The project root the API serves, from its health check.
+   */
+  initialProjectRoot: string;
+  children: React.ReactNode;
+};
+
+/**
+ * Holds the project root the editor shows and loads from.
+ * @param {ProjectPathProviderProps} props The API's project root, and what sits inside.
+ */
+export function ProjectPathProvider({ initialProjectRoot, children }: ProjectPathProviderProps)
 {
-  const [ projectRoot, setProjectRoot ] = useState<string>(() =>
-    readInitialProjectRootFromLocalStorage()
-  );
+  // the root starts as the API's own rather than one an earlier session remembered, so the bar shows the folder
+  // actually being edited. Starting on it, rather than correcting a default later, means no resource ever loads, or
+  // skips loading, on any other root.
+  const [ projectRoot, setProjectRoot ] = useState<string>(initialProjectRoot);
   const [ systemDataGeneration, setSystemDataGeneration ] = useState(0);
   const [ projectReloadGeneration, setProjectReloadGeneration ] = useState(0);
 
@@ -63,24 +53,14 @@ export function ProjectPathProvider({ children }: { children: React.ReactNode })
     [ projectRoot ]
   );
 
-  useEffect(() =>
-  {
-    // no-op.
-  }, []);
-
   const reloadProjectFromDisk = useCallback(async () =>
   {
     setProjectReloadGeneration((n) => n + 1);
   }, []);
 
+  // the root is never empty: the backend gate starts the editor only on a health check naming one.
   useEffect(() =>
   {
-    if (!projectRoot)
-    {
-      return;
-    }
-
-    localStorage.setItem(LS_KEY_PROJECT_ROOT, projectRoot);
     SystemService.loadSystemData(rmmzDataPath)
       .then(() =>
       {
