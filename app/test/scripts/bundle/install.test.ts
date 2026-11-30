@@ -71,18 +71,24 @@ const THIRD = '20261119.1400-ccc3333';
 /**
  * A real program that ldd can read and that runs until it is stopped, standing in for NW.js in every build the tests
  * publish, so a test can run a build the way the editor runs from it.
+ *
+ * Every copy of it is started under the name sleep, whatever its file is called. Some systems ship sleep as one binary
+ * serving every core command, which picks the command from the name it was started under: Ubuntu's Rust coreutils,
+ * the default on GitHub's runners since Ubuntu 26.04. A copy started as nw finds no command called nw and quits at
+ * once, so the build would never be running from anything. GNU's sleep ignores the name, so it sleeps either way.
  */
 const SLEEP = '/bin/sleep';
 
 /**
- * The launcher every published build carries. It says which build it belongs to, then starts that build's nw, so a
- * test can tell which build the command line link starts.
+ * The launcher every published build carries. It says which build it belongs to, then starts that build's nw under
+ * the name sleep (see {@link SLEEP}), so a test can tell which build the command line link starts. It is a bash
+ * script, since naming the program it starts takes bash's exec -a.
  */
 const FAKE_LAUNCHER = [
-  '#!/bin/sh',
+  '#!/bin/bash',
   'HERE="$(dirname "$(readlink -f "$0")")"',
   'echo "$HERE"',
-  'exec "$HERE/nwjs/nw" 0',
+  'exec -a sleep "$HERE/nwjs/nw" 0',
   '',
 ].join('\n');
 
@@ -200,7 +206,8 @@ const publishBuild = (machine: Laptop, version: string, damage: (build: string) 
  */
 const startFrom = async (executable: string): Promise<ChildProcess> =>
 {
-  const program = spawn(executable, [ '600' ], { stdio: 'ignore' });
+  // every program started here is a copy of sleep, started under that name so it sleeps wherever it lives.
+  const program = spawn(executable, [ '600' ], { stdio: 'ignore', argv0: 'sleep' });
   programs.push(program);
   await once(program, 'spawn');
   return program;
