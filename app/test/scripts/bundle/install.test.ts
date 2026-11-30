@@ -72,23 +72,22 @@ const THIRD = '20261119.1400-ccc3333';
  * A real program that ldd can read and that runs until it is stopped, standing in for NW.js in every build the tests
  * publish, so a test can run a build the way the editor runs from it.
  *
- * Every copy of it is started under the name sleep, whatever its file is called. Some systems ship sleep as one binary
- * serving every core command, which picks the command from the name it was started under: Ubuntu's Rust coreutils,
- * the default on GitHub's runners since Ubuntu 26.04. A copy started as nw finds no command called nw and quits at
- * once, so the build would never be running from anything. GNU's sleep ignores the name, so it sleeps either way.
+ * It is bash rather than sleep because a copy of it has to run under the name nw. Ubuntu's Rust coreutils, the
+ * default on GitHub's runners since Ubuntu 26.04, ship sleep as one binary serving every core command, which refuses
+ * to run unless both the path it was started by and its own file name a command it knows, so no copy of it can ever
+ * run as nw. Bash is a program of its own, which runs under any name.
  */
-const SLEEP = '/bin/sleep';
+const STAND_IN = '/bin/bash';
 
 /**
- * The launcher every published build carries. It says which build it belongs to, then starts that build's nw under
- * the name sleep (see {@link SLEEP}), so a test can tell which build the command line link starts. It is a bash
- * script, since naming the program it starts takes bash's exec -a.
+ * The launcher every published build carries. It says which build it belongs to, then starts that build's nw, which
+ * finishes at once, so a test can tell which build the command line link starts.
  */
 const FAKE_LAUNCHER = [
-  '#!/bin/bash',
+  '#!/bin/sh',
   'HERE="$(dirname "$(readlink -f "$0")")"',
   'echo "$HERE"',
-  'exec -a sleep "$HERE/nwjs/nw" 0',
+  'exec "$HERE/nwjs/nw" -c "exit 0"',
   '',
 ].join('\n');
 
@@ -184,7 +183,7 @@ const publishBuild = (machine: Laptop, version: string, damage: (build: string) 
   mkdirSync(join(build, 'ui'));
   writeFileSync(join(build, 'jmz-editor'), FAKE_LAUNCHER);
   writeFileSync(join(build, 'server', 'jmz-api'), `#!/bin/sh\necho ${version}\n`);
-  copyFileSync(SLEEP, join(build, 'nwjs', 'nw'));
+  copyFileSync(STAND_IN, join(build, 'nwjs', 'nw'));
   writeFileSync(join(build, 'ui', 'favicon.ico'), `the icon of ${version}`);
   [ 'jmz-editor', 'server/jmz-api', 'nwjs/nw' ].forEach(file => chmodSync(join(build, file), 0o755));
   damage(build);
@@ -206,8 +205,9 @@ const publishBuild = (machine: Laptop, version: string, damage: (build: string) 
  */
 const startFrom = async (executable: string): Promise<ChildProcess> =>
 {
-  // every program started here is a copy of sleep, started under that name so it sleeps wherever it lives.
-  const program = spawn(executable, [ '600' ], { stdio: 'ignore', argv0: 'sleep' });
+  // every program started here is a copy of bash, left waiting on a line its input never sends, for up to ten minutes.
+  // it starts nothing of its own, so the process the test holds is the one running from the build.
+  const program = spawn(executable, [ '-c', 'read -t 600' ], { stdio: [ 'pipe', 'ignore', 'ignore' ] });
   programs.push(program);
   await once(program, 'spawn');
   return program;
@@ -744,7 +744,7 @@ describe('install', () =>
       publishBuild(machine, FIRST);
       install(machine.builds, machine.home);
       publishBuild(machine, SECOND);
-      const otherRun = await startFrom(SLEEP);
+      const otherRun = await startFrom(STAND_IN);
       writeFileSync(machine.lock, `${otherRun.pid}\n`);
       const before = listing(machine.home);
 
