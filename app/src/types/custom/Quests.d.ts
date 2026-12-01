@@ -75,8 +75,17 @@ declare namespace Questopedia
 
   interface SlayData
   {
+    // the one enemy this objective hunts, or -1 to hunt mutants instead.
     id: number;
     amount: number;
+    // a mutant hunt only counts mutants whose stripes reach this tier; 0 counts any.
+    minTier: number;
+    // a mutant hunt that counts any mutant at all.
+    mutant: boolean;
+    // a mutant hunt only counts mutants wearing at least one of these states; empty requires none.
+    stateIds: number[];
+    // what the quest log calls a mutant hunt's targets.
+    label: string;
   }
 
   interface QuestData

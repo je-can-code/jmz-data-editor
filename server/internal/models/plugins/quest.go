@@ -1,5 +1,7 @@
 package plugins
 
+import "encoding/json"
+
 // QuestConfiguration is the root shape of data/config.quest.json (Questopedia editor export).
 type QuestConfiguration struct {
 	Quests     []QuestDefinition `json:"quests"`
@@ -71,9 +73,38 @@ type QuestFetchData struct {
 }
 
 // QuestSlayData is the defeat N enemies fulfillment block.
+//
+// A block naming an enemy (Id above 0) hunts that one enemy and nothing else, and the game ignores every mutant
+// criterion beside it. A block naming none hunts mutants instead, as soon as any criterion is set: Mutant for any
+// mutant at all, MinTier for stripes at least that strong, and StateIds for wearing at least one of those states,
+// all of them required together. Label is what the quest log calls a mutant hunt's targets.
+//
+// None of these four carry omitempty: the game reads them straight off the file, so a mutant hunt only ever works
+// when every one of them is written down.
 type QuestSlayData struct {
-	Id     int `json:"id"`
-	Amount int `json:"amount"`
+	Id       int               `json:"id"`
+	Amount   int               `json:"amount"`
+	MinTier  int               `json:"minTier"`
+	Mutant   bool              `json:"mutant"`
+	StateIds QuestSlayStateIds `json:"stateIds"`
+	Label    string            `json:"label"`
+}
+
+// QuestSlayStateIds is the list of states a mutant hunt asks its targets to wear, any one of them.
+//
+// Go marshals a nil slice to null, and the game reads this list's length whenever a slay objective that names no
+// enemy judges a kill, so null arrives as a value with no length and throws mid-fight, where an empty list simply
+// means "no state required". Every objective written before mutant hunts existed carries no list at all, which reads
+// in as nil, so each of them reaches this case the first time it is saved again.
+type QuestSlayStateIds []int
+
+// MarshalJSON writes an empty state list as [] instead of letting a nil slice become null.
+func (stateIds QuestSlayStateIds) MarshalJSON() ([]byte, error) {
+	if stateIds == nil {
+		return []byte("[]"), nil
+	}
+
+	return json.Marshal([]int(stateIds))
 }
 
 // QuestKeysData is the prerequisite quest keys fulfillment block.
