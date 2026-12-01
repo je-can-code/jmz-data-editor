@@ -11,15 +11,42 @@ import type { MapArrival } from '../properties/arrivals.ts';
 import type { DoorSprite } from '../transferPairs/doorSprites.ts';
 
 /**
- * The image folders the map editor draws from: tilesets, character sheets, faces, parallaxes and system sheets, and the
- * pictures J-Weather draws its particles with.
+ * The image folders the server lists and serves: every folder under img/ that MZ's ImageManager loads from, and weather,
+ * where J-Weather finds the pictures its particles are drawn with. The map editor draws from some of them, and its
+ * file pickers offer the rest.
  */
-type ImageFolder = 'tilesets' | 'characters' | 'faces' | 'parallaxes' | 'system' | 'weather';
+const IMAGE_FOLDERS = [
+  'animations',
+  'battlebacks1',
+  'battlebacks2',
+  'characters',
+  'enemies',
+  'faces',
+  'parallaxes',
+  'pictures',
+  'sv_actors',
+  'sv_enemies',
+  'system',
+  'tilesets',
+  'titles1',
+  'titles2',
+  'weather',
+] as const;
+
+/**
+ * One of the image folders under img/.
+ */
+type ImageFolder = typeof IMAGE_FOLDERS[number];
 
 /**
  * The audio folders RMMZ keeps sounds in.
  */
-type AudioFolder = 'bgm' | 'bgs' | 'me' | 'se';
+const AUDIO_FOLDERS = [ 'bgm', 'bgs', 'me', 'se' ] as const;
+
+/**
+ * One of the audio folders under audio/.
+ */
+type AudioFolder = typeof AUDIO_FOLDERS[number];
 
 /**
  * The header every save carries with the saving window's id; the server repeats it on the change events the
@@ -862,7 +889,7 @@ class HttpMapEditorApi implements MapEditorApi
   }
 }
 
-export { CLIENT_HEADER, HttpMapEditorApi, MapEditorApiError };
+export { AUDIO_FOLDERS, CLIENT_HEADER, HttpMapEditorApi, IMAGE_FOLDERS, MapEditorApiError };
 export type {
   AudioFolder,
   BlueprintWrite,

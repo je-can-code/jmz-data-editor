@@ -5,9 +5,13 @@ import React, { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import type { MapEditorApi } from '../../../../src/mapEditor/core/api/MapEditorApi.ts';
 import type { MoveRouteMode } from '../../../../src/mapEditor/core/commands/editors/moveRoute.ts';
+import { PluginHeaderStore } from '../../../../src/mapEditor/core/commands/pluginHeaders/PluginHeaderLibrary.ts';
 import type { RmmzMoveCommand, RmmzMoveRoute } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
 import type { RouteSetting } from '../../../../src/mapEditor/core/moveRoutes/routeStart.ts';
+import { SoundPlayerContext, type SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
+import { EditorEnvironmentProvider } from '../../../../src/mapEditor/views/commandEditors/editorEnvironment.tsx';
 import { MoveRouteEditor } from '../../../../src/mapEditor/views/commandEditors/MoveRouteEditor.tsx';
 import type { RoutePreviewProps } from '../../../../src/mapEditor/views/moveRoute/RoutePreview.tsx';
 
@@ -411,6 +415,49 @@ describe('MoveRouteEditor', () =>
     // Assert.
     expect(heldSteps())
       .toStrictEqual([ { code: 44, parameters: [ { name: 'Door1', volume: 60, pitch: 100, pan: 0 } ] } ]);
+  });
+
+  it('picks a step\'s sound from the sound effects, keeping how it plays', async () =>
+  {
+    // Arrange: a server that lists the sound effects, and a sound selected.
+    const listAudio = vi.fn<(folder: string) => Promise<string[]>>(async () => [ 'Door1', 'Knock' ]);
+    const api = { listAudio, audioUrl: (folder: string, name: string) => `audio/${folder}/${name}` } as unknown as MapEditorApi;
+    render(
+      <EditorEnvironmentProvider environment={{ api, headers: new PluginHeaderStore() }}>
+        <Holder initial={routeOf([ { code: 44, parameters: [ { name: 'Door1', volume: 70, pitch: 100, pan: 0 } ] } ])}/>
+      </EditorEnvironmentProvider>
+    );
+    select('Play SE: Door1 (70, 100, 0)');
+
+    // Act.
+    fireEvent.mouseDown(screen.getByLabelText('Sound effect'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Knock' }));
+
+    // Assert.
+    expect([ listAudio.mock.calls.every(call => call[0] === 'se'), heldSteps() ])
+      .toStrictEqual([ true, [ { code: 44, parameters: [ { name: 'Knock', volume: 70, pitch: 100, pan: 0 } ] } ] ]);
+  });
+
+  it('plays a step\'s sound as the game would', () =>
+  {
+    // Arrange: a server to play from, and a sound selected.
+    const api = { audioUrl: (folder: string, name: string) => `audio/${folder}/${name}` } as unknown as MapEditorApi;
+    const playSound = vi.fn<SoundPlayer>();
+    render(
+      <SoundPlayerContext.Provider value={playSound}>
+        <EditorEnvironmentProvider environment={{ api, headers: new PluginHeaderStore() }}>
+          <Holder initial={routeOf([ { code: 44, parameters: [ { name: 'Door1', volume: 70, pitch: 120, pan: 0 } ] } ])}/>
+        </EditorEnvironmentProvider>
+      </SoundPlayerContext.Provider>
+    );
+    select('Play SE: Door1 (70, 120, 0)');
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Play sound' }));
+
+    // Assert.
+    expect(playSound.mock.calls)
+      .toStrictEqual([ [ 'audio/se/Door1', { volume: 70, pitch: 120 } ] ]);
   });
 
   it('starts a sound that is not one from nothing, at the engine\'s own volume and pitch', () =>

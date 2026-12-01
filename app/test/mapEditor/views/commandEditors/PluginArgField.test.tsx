@@ -5,8 +5,10 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import type { MapEditorApi } from '../../../../src/mapEditor/core/api/MapEditorApi.ts';
 import type { PluginArgSchema } from '../../../../src/mapEditor/core/commands/pluginHeaders/pluginHeader.ts';
-import { PluginHeaderLibrary } from '../../../../src/mapEditor/core/commands/pluginHeaders/PluginHeaderLibrary.ts';
+import { PluginHeaderLibrary, PluginHeaderStore } from '../../../../src/mapEditor/core/commands/pluginHeaders/PluginHeaderLibrary.ts';
+import { EditorEnvironmentProvider } from '../../../../src/mapEditor/views/commandEditors/editorEnvironment.tsx';
 import { PluginArgField } from '../../../../src/mapEditor/views/commandEditors/PluginArgField.tsx';
 
 /*
@@ -126,6 +128,60 @@ describe('PluginArgField', () =>
       // Assert.
       expect([ input.value, onChange.mock.calls.at(-1) ])
         .toStrictEqual([ 'snow', [ 'snow' ] ]);
+    });
+  });
+
+  /*
+   * A file argument whose header names its folder (`@dir img/pictures/`) is picked from that folder, through the
+   * window's server; one whose header names no folder is typed, as it always was.
+   */
+  describe('a file', () =>
+  {
+    /**
+     * Renders a file argument in a window whose server lists two pictures.
+     * @param {PluginArgSchema} arg The argument.
+     * @param {string} value The stored value.
+     * @returns {ReturnType<typeof vi.fn>} What the input handed on.
+     */
+    const renderFile = (arg: PluginArgSchema, value: string) =>
+    {
+      const onChange = vi.fn<(value: string) => void>();
+      const api = { listImages: async () => [ 'Map', 'Portrait' ], imageUrl: (folder: string, name: string) => `img/${folder}/${name}` } as unknown as MapEditorApi;
+      render(
+        <EditorEnvironmentProvider environment={{ api, headers: new PluginHeaderStore() }}>
+          <PluginArgField arg={arg} value={value} onChange={onChange} plugin={'j/log/J-Log'} library={new PluginHeaderLibrary()}/>
+        </EditorEnvironmentProvider>
+      );
+      return onChange;
+    };
+
+    it('picks a file from the folder its header names', async () =>
+    {
+      // Arrange.
+      const onChange = renderFile({ name: 'picture', text: 'Picture', type: 'file', dir: 'img/pictures/' }, 'Map');
+
+      // Act.
+      fireEvent.mouseDown(screen.getByLabelText('Picture'));
+      fireEvent.click(await screen.findByRole('option', { name: 'Portrait' }));
+
+      // Assert.
+      expect(onChange.mock.calls)
+        .toStrictEqual([ [ 'Portrait' ] ]);
+    });
+
+    it('types a file whose header names no folder', () =>
+    {
+      // Arrange.
+      const onChange = renderFile({ name: 'picture', text: 'Picture', type: 'file' }, 'Map');
+      const input = screen.getByLabelText('Picture');
+
+      // Act: type, then leave the box, which ends the burst.
+      fireEvent.change(input, { target: { value: 'Portrait' } });
+      fireEvent.blur(input);
+
+      // Assert: a text box, not a list.
+      expect([ screen.queryByRole('combobox'), onChange.mock.calls.at(-1) ])
+        .toStrictEqual([ null, [ 'Portrait' ] ]);
     });
   });
 });

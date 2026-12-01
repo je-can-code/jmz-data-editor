@@ -18,6 +18,7 @@ import type { MapArrival } from '../../../../src/mapEditor/core/properties/arriv
 import type { Stamp } from '../../../../src/mapEditor/core/stamps/stamp.ts';
 import { lightingModule } from '../../../../src/mapEditor/modules/lighting/lightingModule.ts';
 import type { MapEditorServices } from '../../../../src/mapEditor/services/MapEditorServices.ts';
+import { SoundPlayerContext, type SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
 import { MapPropertiesPanel } from '../../../../src/mapEditor/workspace/panels/MapPropertiesPanel.tsx';
 import { WorkspaceController } from '../../../../src/mapEditor/workspace/WorkspaceController.ts';
 import { WorkspaceProvider } from '../../../../src/mapEditor/workspace/workspaceHooks.tsx';
@@ -45,14 +46,15 @@ describe('MapPropertiesPanel', () =>
 
   /**
    * Renders the properties panel on the cave, with the server answering the given transfers into it, and the window's
-   * plugin modules not yet switched on.
+   * plugin modules not yet switched on. Sounds play into a stub.
    * @param {() => Promise<MapArrival[]>} loadArrivals What the server answers.
    * @param {string} note The cave's note.
    * @param {readonly PlacedSpot[]} placed Placements of a blueprint two cells wide (aa22), which the window holds with
    * the record of them.
-   * @returns {Promise<object>} The hub, and the window's plugin modules.
+   * @param {object} serves Anything else the server answers, such as its folder listings.
+   * @returns {Promise<object>} The hub, the window's plugin modules, and what played.
    */
-  const renderCave = async (loadArrivals: () => Promise<MapArrival[]>, note = '', placed: readonly PlacedSpot[] = []) =>
+  const renderCave = async (loadArrivals: () => Promise<MapArrival[]>, note = '', placed: readonly PlacedSpot[] = [], serves: object = {}) =>
   {
     const hub = new DocumentHub({ clientId: 'window-a' });
     hub.adopt('map:5', { ...buildMapJson(), note } as unknown as JsonValue);
@@ -64,18 +66,21 @@ describe('MapPropertiesPanel', () =>
       const content = key === MAP_INFOS_KEY ? buildTreeRows() : [ null ];
       return hub.adopt(key === MAP_INFOS_KEY ? MAP_INFOS_KEY : TILESETS_KEY, content as unknown as JsonValue);
     };
-    const api = { loadArrivals: vi.fn(loadArrivals) } as unknown as MapEditorApi;
+    const api = { loadArrivals: vi.fn(loadArrivals), ...serves } as unknown as MapEditorApi;
     const modules = new PluginModuleRegistry(new CommandCatalog());
     const controller = new WorkspaceController({ hub, api, openDocument, modules } as unknown as MapEditorServices);
+    const playSound = vi.fn<SoundPlayer>();
     render(
-      <WorkspaceProvider controller={controller}>
-        <MapPropertiesPanel/>
-      </WorkspaceProvider>
+      <SoundPlayerContext.Provider value={playSound}>
+        <WorkspaceProvider controller={controller}>
+          <MapPropertiesPanel/>
+        </WorkspaceProvider>
+      </SoundPlayerContext.Provider>
     );
 
     act(() => controller.selectTreeMaps([ 5 ]));
     await screen.findByLabelText('Width');
-    return { hub, modules };
+    return { hub, modules, playSound };
   };
 
   /**
@@ -219,6 +224,93 @@ describe('MapPropertiesPanel', () =>
     // Assert.
     expect(screen.queryByTestId('map-section-lighting.map'))
       .toBeNull();
+  });
+
+  /*
+   * The music, the ambience, both battle backgrounds and the parallax are each picked from their own folder rather than
+   * typed, each pick one step in the map's history; music keeps how it plays when its track changes, and plays here as
+   * the game would play it. Every folder holds names no other does, so a picker wired to the wrong folder cannot offer
+   * the file picked from it.
+   */
+  describe('its files', () =>
+  {
+    /**
+     * What each folder holds.
+     */
+    const FOLDERS: Readonly<Record<string, string[]>> = {
+      'audio/bgm': [ 'Theme1', 'Town' ],
+      'audio/bgs': [ 'Rain1' ],
+      'img/battlebacks1': [ 'Grassland' ],
+      'img/battlebacks2': [ 'Forest' ],
+      'img/parallaxes': [ 'Sky' ],
+    };
+
+    /**
+     * A server that lists the folders above, and says where each file is fetched from.
+     */
+    const SERVES = {
+      listAudio: async (folder: string) => FOLDERS[`audio/${folder}`],
+      listImages: async (folder: string) => FOLDERS[`img/${folder}`],
+      audioUrl: (folder: string, name: string) => `audio/${folder}/${name}`,
+      imageUrl: (folder: string, name: string) => `img/${folder}/${name}`,
+    };
+
+    /**
+     * Opens a picker and picks one of its files.
+     * @param {HTMLElement} picker The picker's input.
+     * @param {string} name The file.
+     */
+    const pick = async (picker: HTMLElement, name: string) =>
+    {
+      fireEvent.mouseDown(picker);
+      fireEvent.click(await screen.findByRole('option', { name }));
+    };
+
+    it('picks the music, the ambience, both battle backgrounds and the parallax each from its own folder', async () =>
+    {
+      // Arrange.
+      const { hub } = await renderCave(async () => [], '', [], SERVES);
+      const [ music, ambience ] = screen.getAllByLabelText('Track');
+      const floor = screen.getByLabelText('Floor');
+      const walls = screen.getByLabelText('Walls');
+      const parallax = screen.getByLabelText('Image');
+
+      // Act.
+      await pick(music, 'Theme1');
+      await pick(ambience, 'Rain1');
+      await pick(floor, 'Grassland');
+      await pick(walls, 'Forest');
+      await pick(parallax, 'Sky');
+
+      // Assert: the music keeps its volume, pitch and pan, both tracks now play on arriving (the cave had neither on),
+      // and the parallax shows.
+      const map = hub.map('map:5');
+      expect([
+        map.property('bgm'),
+        map.property('bgs').name,
+        map.property('autoplayBgm'),
+        map.property('autoplayBgs'),
+        map.property('battleback1Name'),
+        map.property('battleback2Name'),
+        map.property('parallaxName'),
+        screen.getByRole('img', { name: 'Sky' }).getAttribute('src'),
+      ])
+        .toStrictEqual([ { name: 'Theme1', pan: 0, pitch: 100, volume: 90 }, 'Rain1', true, true, 'Grassland', 'Forest', 'Sky', 'img/parallaxes/Sky' ]);
+    });
+
+    it('plays the map\'s music as the game would, and offers no playing for ambience with no track', async () =>
+    {
+      // Arrange: the cave's music is Town; its ambience names nothing.
+      const { playSound } = await renderCave(async () => [], '', [], SERVES);
+      const [ musicPlay, ambiencePlay ] = screen.getAllByRole('button', { name: 'Play sound' });
+
+      // Act.
+      fireEvent.click(musicPlay);
+
+      // Assert.
+      expect([ playSound.mock.calls, ambiencePlay ])
+        .toStrictEqual([ [ [ 'audio/bgm/Town', { volume: 90, pitch: 100 } ] ], expect.objectContaining({ disabled: true }) ]);
+    });
   });
 
   /*
