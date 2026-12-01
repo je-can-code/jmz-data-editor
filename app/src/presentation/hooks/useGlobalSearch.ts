@@ -10,6 +10,7 @@ import { useArmors } from '@presentation/context/resources/armors.context.tsx';
 import { useQuests } from '@presentation/context/resources/quests.context.tsx';
 import { useSdps } from '@presentation/context/resources/sdps.context.tsx';
 import { useCrafting } from '@presentation/context/resources/crafting.context.tsx';
+import { slayTargetName } from '@services/quests/SlayHunt.ts';
 import { useProficiency } from '@presentation/context/resources/proficiency.context.tsx';
 import { OmniObjectiveType } from '@core/enums/OmniObjectiveType.ts';
 import OmniObjectiveFetchType from '@boards/quests/OmniObjectiveFetchType.ts';
@@ -152,7 +153,8 @@ export const useGlobalSearch = () =>
             break;
 
           case OmniObjectiveType.Slay:
-            targetName = enemies.find(e => e.id === obj.fulfillment.slay.id)?.name || '';
+            // the enemy it hunts, or what a mutant hunt calls its targets.
+            targetName = slayTargetName(obj.fulfillment.slay, enemies);
             break;
         }
 

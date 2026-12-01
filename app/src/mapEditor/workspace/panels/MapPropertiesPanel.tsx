@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { Add, Close, FiberManualRecord } from '@mui/icons-material';
+import type { AudioFolder, MapEditorApi } from '../../core/api/MapEditorApi.ts';
 import { BLUEPRINTS_DOCUMENT, blueprintIn } from '../../core/blueprints/blueprints.ts';
 import { BLUEPRINT_RESIZED } from '../../core/blueprints/blueprintShape.ts';
 import { blueprintIdOfMap, isBlueprintMapId } from '../../core/model/documentKeys.ts';
@@ -13,6 +14,7 @@ import {
   resizeMap,
   type MapPropertyChanges,
 } from '../../core/properties/mapPropertyEdits.ts';
+import { playsOnArrivingAfterPick } from '../../core/properties/arrivalSound.ts';
 import {
   formatRegionList,
   parseRegionList,
@@ -22,6 +24,9 @@ import {
 } from '../../core/properties/propertyInputs.ts';
 import { describeStranded, type StrandedArrival } from '../../core/properties/arrivals.ts';
 import { MAX_MAP_SIZE, MIN_MAP_SIZE, RESIZE_ANCHORS, type ResizeAnchor } from '../../core/properties/resizeMap.ts';
+import { SoundPlayerContext } from '../../views/commandList/commandListResources.ts';
+import { FilePicker } from '../../views/files/FilePicker.tsx';
+import { PlaySoundButton } from '../../views/files/PlaySoundButton.tsx';
 import { useHeldMap, useStrandedArrivals, useTilesets, useWorkspace, useWorkspaceState } from '../workspaceHooks.tsx';
 import { ModulePropertiesSection } from './ModulePropertiesSection.tsx';
 import { CheckField, CommitNumberField, CommitTextField, FieldRow, SectionTitle, SelectField } from './propertyFields.tsx';
@@ -239,25 +244,40 @@ const SizeFields = (props: { map: MapDocument; mapId: number }) =>
 };
 
 /**
- * A sound that can play when the player arrives: music or ambience.
- * @param {object} props The heading, whether it plays automatically, the sound, and what to do on a change.
+ * A sound that can play when the player arrives: music or ambience. Its track is picked from its folder, which also
+ * turns on playing it on arriving (see {@link playsOnArrivingAfterPick}), and it can be played here as the game
+ * would play it.
+ * @param {object} props The heading, the sound's folder, whether it plays automatically, the sound, the server, and what to do on a change.
  * @returns {React.JSX.Element} The fields.
  */
 const AudioFields = (props: {
   title: string;
+  folder: AudioFolder;
   autoplay: boolean;
   audio: RmmzAudio;
+  api: MapEditorApi | null;
   onAutoplay: (autoplay: boolean) => void;
   onAudio: (audio: RmmzAudio) => void;
+  onTrack: (audio: RmmzAudio, autoplay: boolean) => void;
 }) =>
 {
-  const { title, autoplay, audio, onAutoplay, onAudio } = props;
+  const { title, folder, autoplay, audio, api, onAutoplay, onAudio, onTrack } = props;
+  const playSound = useContext(SoundPlayerContext);
   return (
     <>
       <SectionTitle>{title}</SectionTitle>
       <Stack spacing={1}>
         <CheckField label={'Play on arriving'} checked={autoplay} onChange={onAutoplay}/>
-        <CommitTextField label={'Track'} value={audio.name} onCommit={name => onAudio({ ...audio, name })}/>
+        <Stack direction={'row'} spacing={0.5} alignItems={'flex-start'}>
+          <FilePicker
+            label={'Track'}
+            value={audio.name}
+            source={{ kind: 'audio', folder }}
+            api={api}
+            onChange={name => onTrack({ ...audio, name }, playsOnArrivingAfterPick(name, autoplay))}
+          />
+          <PlaySoundButton api={api} folder={folder} name={audio.name} volume={audio.volume} pitch={audio.pitch} playSound={playSound}/>
+        </Stack>
         <FieldRow>
           <CommitNumberField label={'Volume'} value={audio.volume} limits={PROPERTY_LIMITS.volume} fullWidth onCommit={volume => onAudio({ ...audio, volume })}/>
           <CommitNumberField label={'Pitch'} value={audio.pitch} limits={PROPERTY_LIMITS.pitch} fullWidth onCommit={pitch => onAudio({ ...audio, pitch })}/>
@@ -269,40 +289,58 @@ const AudioFields = (props: {
 };
 
 /**
- * The battle backgrounds used for fights started on this map.
- * @param {{ map: MapDocument, edit: EditProperties }} props The map and the editor.
+ * The battle backgrounds used for fights started on this map, each picked from its folder.
+ * @param {{ map: MapDocument, api: MapEditorApi | null, edit: EditProperties }} props The map, the server and the editor.
  * @returns {React.JSX.Element} The fields.
  */
-const BattlebackFields = (props: { map: MapDocument; edit: EditProperties }) =>
+const BattlebackFields = (props: { map: MapDocument; api: MapEditorApi | null; edit: EditProperties }) =>
 {
-  const { map, edit } = props;
+  const { map, api, edit } = props;
   return (
     <>
       <SectionTitle>Battle backgrounds</SectionTitle>
       <Stack spacing={1}>
         <CheckField label={'Use these for battles here'} checked={map.property('specifyBattleback')} onChange={specifyBattleback => edit({ specifyBattleback })}/>
-        <CommitTextField label={'Floor'} value={map.property('battleback1Name')} onCommit={battleback1Name => edit({ battleback1Name })}/>
-        <CommitTextField label={'Walls'} value={map.property('battleback2Name')} onCommit={battleback2Name => edit({ battleback2Name })}/>
+        <FilePicker
+          label={'Floor'}
+          value={map.property('battleback1Name')}
+          source={{ kind: 'image', folder: 'battlebacks1' }}
+          api={api}
+          onChange={battleback1Name => edit({ battleback1Name })}
+        />
+        <FilePicker
+          label={'Walls'}
+          value={map.property('battleback2Name')}
+          source={{ kind: 'image', folder: 'battlebacks2' }}
+          api={api}
+          onChange={battleback2Name => edit({ battleback2Name })}
+        />
       </Stack>
     </>
   );
 };
 
 /**
- * The parallax background drawn behind the map, and how it scrolls.
- * @param {{ map: MapDocument, edit: EditProperties }} props The map and the editor.
+ * The parallax background drawn behind the map, picked from its folder, and how it scrolls.
+ * @param {{ map: MapDocument, api: MapEditorApi | null, edit: EditProperties }} props The map, the server and the editor.
  * @returns {React.JSX.Element} The fields.
  */
-const ParallaxFields = (props: { map: MapDocument; edit: EditProperties }) =>
+const ParallaxFields = (props: { map: MapDocument; api: MapEditorApi | null; edit: EditProperties }) =>
 {
-  const { map, edit } = props;
+  const { map, api, edit } = props;
   const loopX = map.property('parallaxLoopX');
   const loopY = map.property('parallaxLoopY');
   return (
     <>
       <SectionTitle>Parallax background</SectionTitle>
       <Stack spacing={1}>
-        <CommitTextField label={'Image'} value={map.property('parallaxName')} onCommit={parallaxName => edit({ parallaxName })}/>
+        <FilePicker
+          label={'Image'}
+          value={map.property('parallaxName')}
+          source={{ kind: 'image', folder: 'parallaxes' }}
+          api={api}
+          onChange={parallaxName => edit({ parallaxName })}
+        />
         <Stack direction={'row'} spacing={1} useFlexGap flexWrap={'wrap'} alignItems={'center'}>
           <CheckField label={'Loop across'} checked={loopX} onChange={parallaxLoopX => edit({ parallaxLoopX })}/>
           <CommitNumberField label={'Speed'} value={map.property('parallaxSx')} limits={PROPERTY_LIMITS.parallaxSpeed} disabled={loopX === false} onCommit={parallaxSx => edit({ parallaxSx })}/>
@@ -501,7 +539,7 @@ const MapPropertiesPanel = () =>
   const mapId = useWorkspaceState(state => state.currentMapId);
   const held = useHeldMap(mapId);
   const tilesets = useTilesets();
-  const { modules } = controller.services;
+  const { modules, api } = controller.services;
 
   // the plugin modules switch on once js/plugins.js is read, which can be after the panel first drew.
   useSyncExternalStore(modules.subscribe, () => modules.revision);
@@ -551,20 +589,26 @@ const MapPropertiesPanel = () =>
       <SizeFields map={map} mapId={mapId}/>
       <AudioFields
         title={'Music'}
+        folder={'bgm'}
         autoplay={map.property('autoplayBgm')}
         audio={map.property('bgm')}
+        api={api}
         onAutoplay={autoplayBgm => edit({ autoplayBgm })}
         onAudio={bgm => edit({ bgm })}
+        onTrack={(bgm, autoplayBgm) => edit({ bgm, autoplayBgm })}
       />
       <AudioFields
         title={'Ambience'}
+        folder={'bgs'}
         autoplay={map.property('autoplayBgs')}
         audio={map.property('bgs')}
+        api={api}
         onAutoplay={autoplayBgs => edit({ autoplayBgs })}
         onAudio={bgs => edit({ bgs })}
+        onTrack={(bgs, autoplayBgs) => edit({ bgs, autoplayBgs })}
       />
-      <BattlebackFields map={map} edit={edit}/>
-      <ParallaxFields map={map} edit={edit}/>
+      <BattlebackFields map={map} api={api} edit={edit}/>
+      <ParallaxFields map={map} api={api} edit={edit}/>
       <EncounterFields map={map} edit={edit}/>
       {modules.mapPropertiesSections().map(section => (
         <ModulePropertiesSection key={`${mapId} ${section.id}`} mapId={mapId} map={map} section={section}/>

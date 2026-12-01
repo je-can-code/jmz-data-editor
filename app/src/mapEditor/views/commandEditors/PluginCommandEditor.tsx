@@ -8,9 +8,11 @@ import {
   writePluginCommand,
   type PluginCommandModel,
 } from '../../core/commands/editors/pluginCommand.ts';
+import { faceOf, facePairsOf, setPluginFace, type PluginFacePair } from '../../core/commands/editors/pluginFaces.ts';
 import { PluginHeaderLibrary } from '../../core/commands/pluginHeaders/PluginHeaderLibrary.ts';
 import { usePluginHeaders } from './editorEnvironment.tsx';
 import { DraftTextField, EditorStack, FieldRow, UneditableCommand } from './editorFields.tsx';
+import { FacePicker } from './FacePicker.tsx';
 import { PluginArgField } from './PluginArgField.tsx';
 
 /**
@@ -42,8 +44,27 @@ const UnlistedArgs = (props: { names: readonly string[]; model: PluginCommandMod
 };
 
 /**
+ * Edits a face a plugin command picks with two arguments, its sheet and the face on that sheet, both at once with the
+ * same picker Show Text uses.
+ * @param {{ pair: PluginFacePair, model: PluginCommandModel, change: (next: PluginCommandModel) => void }} props The pair, the command and what to do with a change.
+ * @returns {React.JSX.Element} The picker.
+ */
+const PluginFaceField = (props: { pair: PluginFacePair; model: PluginCommandModel; change: (next: PluginCommandModel) => void }) =>
+{
+  const { pair, model, change } = props;
+  const { faceName, faceIndex } = faceOf(model, pair);
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <Typography variant={'body2'}>Face</Typography>
+      <FacePicker faceName={faceName} faceIndex={faceIndex} onChange={(name, index) => change(setPluginFace(model, pair, name, index))}/>
+    </Box>
+  );
+};
+
+/**
  * Edits a plugin command: the plugin, the command, and its arguments as a form built from the plugin's header,
- * structs and lists included. A command the header does not list, or a plugin whose header is not available,
+ * structs and lists included. A face its header names as a sheet from img/faces followed by its index is picked as one
+ * face, the way Show Text picks its face. A command the header does not list, or a plugin whose header is not available,
  * still opens: its values show as text and every one of them is kept. An unregistered plugin or command shows
  * an error banner naming why, above the form.
  * @param {CommandEditorProps} props The command, its lines and what to do with a change.
@@ -72,6 +93,10 @@ const PluginCommandEditor = (props: CommandEditorProps) =>
   const commands = header?.commands ?? [];
   const listed = new Set((schema?.args ?? []).map(arg => arg.name));
   const unlisted = Object.keys(model.args).filter(name => listed.has(name) === false);
+
+  // a face's sheet and index are picked together, so the index has no input of its own.
+  const faces = facePairsOf(schema?.args ?? []);
+  const faceIndexes = new Set([ ...faces.values() ].map(pair => pair.index.name));
 
   return (
     <EditorStack>
@@ -118,6 +143,17 @@ const PluginCommandEditor = (props: CommandEditorProps) =>
         : null}
       {(schema?.args ?? []).map(arg =>
       {
+        const face = faces.get(arg.name);
+        if (face !== undefined)
+        {
+          return <PluginFaceField key={arg.name} pair={face} model={model} change={change}/>;
+        }
+
+        if (faceIndexes.has(arg.name))
+        {
+          return null;
+        }
+
         const value = model.args[arg.name];
         return (
           <PluginArgField key={arg.name} arg={arg} plugin={model.plugin} library={library}

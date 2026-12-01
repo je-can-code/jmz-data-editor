@@ -13,14 +13,16 @@ import {
   Select,
   Stack,
   TextField,
-  Tooltip,
 } from '@mui/material';
-import { Add, Close, PlayArrow } from '@mui/icons-material';
-import type { AudioFolder, MapEditorApi } from '../../core/api/MapEditorApi.ts';
+import { Add, Close } from '@mui/icons-material';
+import type { MapEditorApi } from '../../core/api/MapEditorApi.ts';
 import type { CommandField, CommandFieldKind } from '../../core/commands/catalogTypes.ts';
 import type { ListOrigins } from '../../core/commands/fieldValues.ts';
 import { isNamedKind, namedRows, type DatabaseNamesJson } from '../../core/commandList/databaseNames.ts';
+import { fileSourceOf } from '../../core/files/fileChoices.ts';
 import { isJsonObject, type JsonValue } from '../../core/model/json.ts';
+import { FilePicker } from '../files/FilePicker.tsx';
+import { PlaySoundButton } from '../files/PlaySoundButton.tsx';
 import { CommitTextField } from './CommitTextField.tsx';
 import type { SoundPlayer } from './commandListResources.ts';
 
@@ -48,11 +50,6 @@ type IdOption = {
   readonly id: number;
   readonly label: string;
 };
-
-/**
- * The folders sounds can be played from.
- */
-const AUDIO_FOLDERS: ReadonlySet<string> = new Set([ 'bgm', 'bgs', 'me', 'se' ]);
 
 /**
  * Keeps the id picker's list short while typing, however large the table.
@@ -310,7 +307,8 @@ const CharacterControl = (props: FieldControlProps) =>
 };
 
 /**
- * Edits a sound: its file, volume, pitch and pan, with a button that plays it as the game would.
+ * Edits a sound: its file, picked from its folder, then its volume, pitch and pan, with a button that plays it as the
+ * game would.
  * @param {FieldControlProps} props The control's props.
  * @returns {React.JSX.Element} The control.
  */
@@ -322,7 +320,16 @@ const AudioControl = (props: FieldControlProps) =>
     : { name: '', volume: 90, pitch: 100, pan: 0 };
   const name = String(sound['name'] ?? '');
   const folder = field.folder ?? 'se';
-  const playable = api !== null && name !== '' && AUDIO_FOLDERS.has(folder);
+  const source = fileSourceOf('audio', folder);
+
+  /**
+   * Takes a new file for the sound, keeping how it plays.
+   * @param {string} next The file's name.
+   */
+  const rename = (next: string) =>
+  {
+    onChange({ ...sound, name: next });
+  };
 
   /**
    * Builds a number control for one part of the sound.
@@ -343,28 +350,20 @@ const AudioControl = (props: FieldControlProps) =>
 
   return (
     <Stack direction={'row'} spacing={1} alignItems={'flex-start'}>
-      <CommitTextField
-        label={field.label}
-        helperText={`From audio/${folder}`}
-        size={'small'}
-        fullWidth
-        value={name}
-        onCommit={next => onChange({ ...sound, name: next })}
-      />
+      {source === null
+        ? <CommitTextField label={field.label} helperText={`From audio/${folder}`} size={'small'} fullWidth value={name} onCommit={rename}/>
+        : <FilePicker label={field.label} value={name} source={source} api={api} helperText={field.help} onChange={rename}/>}
       {part('volume', 'Volume', 0, 100)}
       {part('pitch', 'Pitch', 50, 150)}
       {part('pan', 'Pan', -100, 100)}
-      <Tooltip title={'Play'}>
-        <span>
-          <IconButton
-            aria-label={'Play sound'}
-            disabled={playable === false}
-            onClick={() => api !== null && playSound(api.audioUrl(folder as AudioFolder, name), { volume: Number(sound['volume'] ?? 90), pitch: Number(sound['pitch'] ?? 100) })}
-          >
-            <PlayArrow/>
-          </IconButton>
-        </span>
-      </Tooltip>
+      <PlaySoundButton
+        api={api}
+        folder={folder}
+        name={name}
+        volume={Number(sound['volume'] ?? 90)}
+        pitch={Number(sound['pitch'] ?? 100)}
+        playSound={playSound}
+      />
     </Stack>
   );
 };
@@ -402,20 +401,28 @@ const ColorControl = (props: FieldControlProps) =>
 };
 
 /**
- * Edits the name of a file the command uses (a face, a picture, a movie), with where it comes from underneath.
+ * Edits the name of a file the command uses: a face, a picture or a parallax is picked from its folder, and a file no
+ * picker lists (a movie) is typed, with where it comes from underneath.
  * @param {FieldControlProps} props The control's props.
  * @returns {React.JSX.Element} The control.
  */
 const FileNameControl = (props: FieldControlProps) =>
 {
-  const { field, value, onChange } = props;
+  const { field, value, onChange, api } = props;
+  const name = String(value ?? '');
+  const source = fileSourceOf('image', field.folder);
+  if (source !== null)
+  {
+    return <FilePicker label={field.label} value={name} source={source} api={api} helperText={field.help} onChange={onChange}/>;
+  }
+
   return (
     <CommitTextField
       label={field.label}
       helperText={field.help ?? (field.folder === undefined ? undefined : `From img/${field.folder}`)}
       size={'small'}
       fullWidth
-      value={String(value ?? '')}
+      value={name}
       onCommit={onChange}
     />
   );

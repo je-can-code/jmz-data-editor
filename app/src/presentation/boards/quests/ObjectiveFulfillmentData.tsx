@@ -13,10 +13,10 @@ import {
 import { useItems } from '@presentation/context/resources/items.context.tsx';
 import { useWeapons } from '@presentation/context/resources/weapons.context.tsx';
 import { useArmors } from '@presentation/context/resources/armors.context.tsx';
-import { useEnemies } from '@presentation/context/resources/enemies.context.tsx';
 import { useQuests } from '@presentation/context/resources/quests.context.tsx';
 import { OmniObjectiveType } from '@core/enums/OmniObjectiveType.ts';
 import OmniObjectiveFetchType from './OmniObjectiveFetchType.ts';
+import ObjectiveSlayFields from './ObjectiveSlayFields.tsx';
 import { RPG_BaseDomainModel } from '@core/domain/entities/RPG_BaseDomainModel.ts';
 import OmniFulfillmentData = Questopedia.OmniFulfillmentData;
 import IndiscriminateData = Questopedia.IndiscriminateData;
@@ -58,7 +58,6 @@ const ObjectiveFulfillmentData = (props: ObjectiveDataProps) =>
   const { data: items }   = useItems();
   const { data: weapons } = useWeapons();
   const { data: armors }  = useArmors();
-  const { data: enemies } = useEnemies();
   const { quests }        = useQuests();
 
   const dataSource = useMemo<RPG_BaseDomainModel<RPG_Base>[]>(() =>
@@ -215,34 +214,10 @@ const ObjectiveFulfillmentData = (props: ObjectiveDataProps) =>
 
     case OmniObjectiveType.Slay:
       return (
-        <Stack direction={'row'} spacing={1.5} alignItems={'flex-start'}>
-          <Autocomplete
-            fullWidth
-            size={'small'}
-            options={enemies}
-            getOptionLabel={(option) => `[${option.id}] ${option.name}`}
-            value={enemies.find(e => e.id === fulfillmentData.slay.id) ?? null}
-            onChange={(_, newValue) => updateSlayFunc({
-              ...fulfillmentData.slay,
-              id: newValue?.id ?? -1,
-            })}
-            renderInput={(params) => (
-              <TextField {...params} label={'Select Enemy'} variant={'outlined'}/>
-            )}
-          />
-          <TextField
-            type={'number'}
-            label={'Amount'}
-            variant={'outlined'}
-            size={'small'}
-            value={fulfillmentData.slay.amount}
-            onChange={event => updateSlayFunc({
-              ...fulfillmentData.slay,
-              amount: parseInt(event.target.value) || 0,
-            })}
-            sx={{ width: 110 }}
-          />
-        </Stack>
+        <ObjectiveSlayFields
+          slay={fulfillmentData.slay}
+          updateSlayFunc={updateSlayFunc}
+        />
       );
 
     case OmniObjectiveType.Quest:

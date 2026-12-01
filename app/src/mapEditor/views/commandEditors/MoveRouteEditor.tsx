@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { Box, IconButton, List, ListItemButton, ListItemText, Tooltip, Typography } from '@mui/material';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import type { FileSource } from '../../core/files/fileChoices.ts';
 import { isJsonObject, type JsonObject, type JsonValue } from '../../core/model/json.ts';
 import type { RmmzMoveCommand, RmmzMoveRoute } from '../../core/model/rmmzTypes.ts';
 import {
@@ -21,25 +22,46 @@ import { moveRun, removeRun, replaceRun, runOfStep, setRunCount, stepRuns, type 
 import type { RouteSetting } from '../../core/moveRoutes/routeStart.ts';
 import type { MapCell } from '../../core/renderer/camera.ts';
 import { isTextEntry } from '../../core/workspace/shortcuts.ts';
+import { SoundPlayerContext } from '../commandList/commandListResources.ts';
+import { FilePicker } from '../files/FilePicker.tsx';
+import { PlaySoundButton } from '../files/PlaySoundButton.tsx';
 import { RoutePads } from '../moveRoute/RoutePads.tsx';
 import { RoutePreview } from '../moveRoute/RoutePreview.tsx';
 import { CheckField, DraftTextField, FieldRow, IdField, NumberField, SelectField } from './editorFields.tsx';
+import { useEditorEnvironment } from './editorEnvironment.tsx';
 
 /**
- * Edits a sound: its file and how it plays.
+ * Where a route's sound effects come from.
+ */
+const SOUND_EFFECTS: FileSource = { kind: 'audio', folder: 'se' };
+
+/**
+ * Edits a sound: its file, picked from the sound effects, and how it plays, with a button that plays it as the game
+ * would.
  * @param {{ value: JsonObject, onChange: (value: JsonObject) => void }} props The sound and what to do with a change.
  * @returns {React.JSX.Element} The inputs.
  */
 const SoundFields = (props: { value: JsonObject; onChange: (value: JsonObject) => void }) =>
 {
   const { value, onChange } = props;
+  const { api } = useEditorEnvironment();
+  const playSound = useContext(SoundPlayerContext);
   const number = (key: string, fallback: number) => (typeof value[key] === 'number' ? value[key] : fallback);
+  const name = String(value['name'] ?? '');
   return (
     <FieldRow>
-      <DraftTextField size={'small'} label={'Sound effect'} value={String(value['name'] ?? '')} onText={name => onChange({ ...value, name })}/>
+      <FilePicker label={'Sound effect'} value={name} source={SOUND_EFFECTS} api={api} onChange={next => onChange({ ...value, name: next })}/>
       <NumberField label={'Volume'} value={number('volume', 90)} min={0} max={100} width={90} onChange={volume => onChange({ ...value, volume })}/>
       <NumberField label={'Pitch'} value={number('pitch', 100)} min={50} max={150} width={90} onChange={pitch => onChange({ ...value, pitch })}/>
       <NumberField label={'Pan'} value={number('pan', 0)} min={-100} max={100} width={90} onChange={pan => onChange({ ...value, pan })}/>
+      <PlaySoundButton
+        api={api}
+        folder={SOUND_EFFECTS.folder}
+        name={name}
+        volume={number('volume', 90)}
+        pitch={number('pitch', 100)}
+        playSound={playSound}
+      />
     </FieldRow>
   );
 };

@@ -15,6 +15,9 @@ import {
 } from '../../core/commands/editors/pluginArgValues.ts';
 import type { PluginArgSchema } from '../../core/commands/pluginHeaders/pluginHeader.ts';
 import type { PluginHeaderLibrary } from '../../core/commands/pluginHeaders/PluginHeaderLibrary.ts';
+import { fileSourceOfDir } from '../../core/files/fileChoices.ts';
+import { FilePicker } from '../files/FilePicker.tsx';
+import { useEditorEnvironment } from './editorEnvironment.tsx';
 import { DraftTextField, IdField } from './editorFields.tsx';
 import { useDraftText } from './useDraftText.ts';
 
@@ -250,6 +253,25 @@ const StructInput = (props: ArgInputProps & { name: string }) =>
 };
 
 /**
+ * A file the plugin names, picked from the folder its header gives it (`@dir img/pictures/`), or typed when the header
+ * gives none, or one no picker lists.
+ * @param {ArgInputProps} props The argument and what to do with a change.
+ * @returns {React.JSX.Element} The input.
+ */
+const FileInput = (props: ArgInputProps) =>
+{
+  const { arg, value, onChange, label } = props;
+  const { api } = useEditorEnvironment();
+  const source = fileSourceOfDir(arg.dir);
+  if (source === null)
+  {
+    return <TextInput {...props}/>;
+  }
+
+  return <FilePicker label={label} value={value} source={source} api={api} onChange={onChange}/>;
+};
+
+/**
  * Picks the input for a value of a type: lists and structs by their shape, simple types by name.
  * @param {ArgInputProps} props The argument, the type of the value and what to do with a change.
  * @returns {React.JSX.Element} The input.
@@ -286,6 +308,8 @@ const PluginArgInput = (props: ArgInputProps) =>
       return <TextInput {...props} multiline/>;
     case 'note':
       return <NoteInput {...props}/>;
+    case 'file':
+      return <FileInput {...props}/>;
     default:
       return <TextInput {...props}/>;
   }

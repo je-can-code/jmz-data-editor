@@ -221,7 +221,7 @@ const QuestBoard = () =>
         indiscriminate: { hint: '' } as IndiscriminateData,
         destination: { mapId: -1, x1: -1, x2: -1, y1: -1, y2: -1 } as DestinationData,
         fetch: { id: -1, type: OmniObjectiveFetchType.Unset, amount: -1 } as FetchData,
-        slay: { id: -1, amount: -1 } as SlayData,
+        slay: { id: -1, amount: -1, minTier: 0, mutant: false, stateIds: [], label: '' } as SlayData,
         quest: { keys: [] } as QuestData,
       },
       hiddenByDefault: true,

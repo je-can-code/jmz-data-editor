@@ -259,6 +259,73 @@ describe('FieldControl', () =>
       .toBeDisabled();
   });
 
+  it('picks a sound\'s file from its own folder, keeping how it plays', async () =>
+  {
+    // Arrange.
+    const listAudio = vi.fn<(folder: string) => Promise<string[]>>(async () => [ 'Fanfare1', 'Victory1' ]);
+    const api = { listAudio, audioUrl: (folder: string, name: string) => `audio/${folder}/${name}` } as unknown as MapEditorApi;
+    const field: CommandField = { key: 'audio', label: 'Sound', param: [ 0 ], kind: 'audio', folder: 'me' };
+    const { onChange } = renderControl(field, { name: 'Fanfare1', volume: 80, pitch: 100, pan: 0 }, { api });
+
+    // Act.
+    fireEvent.mouseDown(screen.getByLabelText('Sound'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Victory1' }));
+
+    // Assert.
+    expect([ listAudio.mock.calls.every(call => call[0] === 'me'), onChange.mock.calls ])
+      .toStrictEqual([ true, [ [ { name: 'Victory1', volume: 80, pitch: 100, pan: 0 } ] ] ]);
+  });
+
+  it('types a sound\'s name for a folder no picker lists', () =>
+  {
+    // Arrange: a server that could list sounds, for a folder that holds none.
+    const api = { listAudio: vi.fn(async () => [ 'Cursor1' ]), audioUrl: (folder: string, name: string) => `audio/${folder}/${name}` } as unknown as MapEditorApi;
+    const field: CommandField = { key: 'audio', label: 'Sound', param: [ 0 ], kind: 'audio', folder: 'voices' };
+    const { onChange } = renderControl(field, { name: 'Hello', volume: 90, pitch: 100, pan: 0 }, { api });
+    const input = screen.getByLabelText('Sound');
+
+    // Act.
+    fireEvent.change(input, { target: { value: 'Goodbye' } });
+    fireEvent.blur(input);
+
+    // Assert.
+    expect([ screen.queryByText('From audio/voices') !== null, onChange.mock.calls ])
+      .toStrictEqual([ true, [ [ { name: 'Goodbye', volume: 90, pitch: 100, pan: 0 } ] ] ]);
+  });
+
+  it('picks a picture from its own folder, and shows the one chosen', async () =>
+  {
+    // Arrange.
+    const listImages = vi.fn<(folder: string) => Promise<string[]>>(async () => [ 'Map', 'Portrait' ]);
+    const api = { listImages, imageUrl: (folder: string, name: string) => `img/${folder}/${name}` } as unknown as MapEditorApi;
+    const { onChange } = renderControl({ key: 'name', label: 'Image', param: [ 1 ], kind: 'image', folder: 'pictures' }, 'Map', { api });
+
+    // Act.
+    const shown = screen.getByRole('img', { name: 'Map' }).getAttribute('src');
+    fireEvent.mouseDown(screen.getByLabelText('Image'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Portrait' }));
+
+    // Assert.
+    expect([ shown, listImages.mock.calls.every(call => call[0] === 'pictures'), onChange.mock.calls ])
+      .toStrictEqual([ 'img/pictures/Map', true, [ [ 'Portrait' ] ] ]);
+  });
+
+  it('types a movie\'s name, which no picker lists', () =>
+  {
+    // Arrange: a server that could list pictures, for a file that is not one.
+    const api = { listImages: vi.fn(async () => [ 'Map' ]) } as unknown as MapEditorApi;
+    const { onChange } = renderControl({ key: 'movie', label: 'Movie', param: [ 0 ], kind: 'file', folder: 'movies' }, 'Intro', { api });
+    const input = screen.getByLabelText('Movie');
+
+    // Act.
+    fireEvent.change(input, { target: { value: 'Ending' } });
+    fireEvent.blur(input);
+
+    // Assert.
+    expect([ screen.queryByRole('combobox'), onChange.mock.calls ])
+      .toStrictEqual([ null, [ [ 'Ending' ] ] ]);
+  });
+
   it('edits a tone channel by channel, naming its fourth channel gray', () =>
   {
     // Arrange.
