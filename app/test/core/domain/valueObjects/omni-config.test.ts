@@ -3,18 +3,18 @@ import {
   createMonsterType,
   hydrateMonsterType,
   hydrateOmniConfig,
-  moveMonsterType,
 } from '@core/domain/valueObjects/omni-config.ts';
 
 /**
  * The Omnipedia board writes back the whole file, and the game reads it the moment it boots, so what the board holds
- * in memory is what the Monsterpedia shows next launch. Three things decide that, and all of them fail quietly:
+ * in memory is what the Monsterpedia shows next launch. Two things decide that, and both fail quietly:
  *
  *   - reading: every page has to come through with all four of its fields, so the board never saves a page with
  *     something missing that the game then refuses to boot over
- *   - adding: a new page must never take a key another page already uses, or two pages would claim the same enemies
- *   - moving: the order of the pages is the order the game flips through them, and the first is where the
- *     Monsterpedia opens, so a move must swap exactly two neighbors and never wrap a page around to the other end
+ *   - adding: a new page starts empty and showing its stats, under the seed key the list tools mint its own key
+ *     from, which they keep clear of every key another page uses
+ *
+ * Moving pages is the list tools' Move, tested with them.
  */
 describe('hydrateOmniConfig', () =>
 {
@@ -73,91 +73,15 @@ describe('hydrateMonsterType', () =>
 
 describe('createMonsterType', () =>
 {
-  it('starts a new page on the plain key when nothing uses it, showing its stats', () =>
+  it('starts a new page empty and showing its stats, under the seed key', () =>
   {
-    // Arrange
-    const monsterTypes = [ { key: 'enemy', name: 'Monsterpedia', iconIndex: 14, showsStats: true } ];
+    // Arrange- nothing; a new page depends on nothing already in the file.
 
     // Act
-    const added = createMonsterType(monsterTypes);
+    const added = createMonsterType();
 
     // Assert
     expect(added)
       .toEqual({ key: 'newType', name: '', iconIndex: 0, showsStats: true });
-  });
-
-  it('numbers a new page past every key already taken', () =>
-  {
-    // Arrange - the plain key and its first numbered sibling are both in use.
-    const monsterTypes = [
-      { key: 'newType', name: '', iconIndex: 0, showsStats: true },
-      { key: 'newType2', name: '', iconIndex: 0, showsStats: true },
-    ];
-
-    // Act
-    const added = createMonsterType(monsterTypes);
-
-    // Assert
-    expect(added.key)
-      .toBe('newType3');
-  });
-});
-
-describe('moveMonsterType', () =>
-{
-  const enemy = { key: 'enemy', name: 'Monsterpedia', iconIndex: 14, showsStats: true };
-  const destructible = { key: 'destructible', name: 'Destructapedia', iconIndex: 216, showsStats: false };
-  const summon = { key: 'summon', name: 'Summons', iconIndex: 77, showsStats: true };
-
-  it('swaps a page with the neighbor before it when moved earlier, leaving the rest in place', () =>
-  {
-    // Arrange
-    const monsterTypes = [ enemy, destructible, summon ];
-
-    // Act
-    const moved = moveMonsterType(monsterTypes, 2, -1);
-
-    // Assert
-    expect(moved)
-      .toEqual([ enemy, summon, destructible ]);
-  });
-
-  it('swaps a page with the neighbor after it when moved later', () =>
-  {
-    // Arrange
-    const monsterTypes = [ enemy, destructible, summon ];
-
-    // Act
-    const moved = moveMonsterType(monsterTypes, 0, 1);
-
-    // Assert
-    expect(moved)
-      .toEqual([ destructible, enemy, summon ]);
-  });
-
-  it('leaves the first page first when it is moved earlier, rather than wrapping it to the end', () =>
-  {
-    // Arrange
-    const monsterTypes = [ enemy, destructible, summon ];
-
-    // Act
-    const moved = moveMonsterType(monsterTypes, 0, -1);
-
-    // Assert
-    expect(moved)
-      .toEqual([ enemy, destructible, summon ]);
-  });
-
-  it('leaves the last page last when it is moved later', () =>
-  {
-    // Arrange
-    const monsterTypes = [ enemy, destructible, summon ];
-
-    // Act
-    const moved = moveMonsterType(monsterTypes, 2, 1);
-
-    // Assert
-    expect(moved)
-      .toEqual([ enemy, destructible, summon ]);
   });
 });

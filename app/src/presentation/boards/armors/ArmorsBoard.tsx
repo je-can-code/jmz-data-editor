@@ -10,9 +10,7 @@ import {
   Tabs,
   TextField,
   Typography,
-} from '@mui/material';
-import { FixedSizeList } from 'react-window';
-import { Shield } from '@mui/icons-material';
+} from '@mui/material';import { Shield } from '@mui/icons-material';
 import { MuiSnackbarSeverity, MuiSnackbarVariant } from '@core/enums/MuiSnackbar.ts';
 import NumberInputWithLabel from '../../../components/core/NumberInputWithLabel.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
@@ -37,8 +35,9 @@ import { StealRatesFields } from '@presentation/components/resources/StealRatesF
 import { IngredientTypeChips } from '@presentation/components/crafting/IngredientTypeChips.tsx';
 import { useCrafting } from '@presentation/context/resources/crafting.context.tsx';
 import { SystemService } from '@services/SystemService.ts';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_ARMOR_ROW } from '@services/rows/RowClear.ts';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import RPG_Trait = Rmmz.Data.RPG_Trait;
 
@@ -99,7 +98,6 @@ function ArmorsBoard()
     variant: MuiSnackbarVariant;
   }>({ open: false, message: '', severity: MuiSnackbarSeverity.Success, variant: MuiSnackbarVariant.Filled });
 
-  const listRef = useRef<FixedSizeList>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
 
   const selectedArmor = armors[ selectedIndex ] ?? null;
@@ -179,24 +177,24 @@ function ArmorsBoard()
   const canReload = !loading && !isSaving && !!rmmzDataPath;
   const canSave = canReload && hasUnsavedEdits;
 
-  // copy and paste whole armors like any other edit, saved the normal way.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.Armors,
+  // add, clone, delete, copy and paste whole armors like any other edit, saved the normal way.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.Armors,
+    identity: NUMBERED,
+    rows: armors,
+    edit: setData,
+    toRow: (armor) => armor.toRmmz(),
+    fromRow: (row) => new RPG_ArmorDomainModel(row),
+    blankRow: () => BLANK_ARMOR_ROW,
     selectedIndex,
     onSelectIndex: setSelectedIndex,
     listWrapperRef,
-    getRows: () => armors,
-    toRow: (armor) => armor.toRmmz(),
-    fromRow: (row) => new RPG_ArmorDomainModel(row),
-    blankRow: BLANK_ARMOR_ROW,
-    applyPaste: setData,
     notify: (message, severity) => setSnackbar({ open: true, message, severity, variant: MuiSnackbarVariant.Filled }),
+    urlParam: 'armorId',
   });
 
   const sidebar = (
-    <VirtualizedSidebarList
-      ref={listRef}
-      itemCount={armors.length}
+    <VirtualizedSidebarList      itemCount={armors.length}
       itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
       listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
       labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
@@ -207,7 +205,7 @@ function ArmorsBoard()
       fillContainer
       searchable
       searchLabel={'Search armors'}
-      rowClipboard={rowClipboard}
+      rowTools={rowTools}
     />
   );
 

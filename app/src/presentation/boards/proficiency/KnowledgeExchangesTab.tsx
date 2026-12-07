@@ -1,31 +1,35 @@
-import { type ChangeEvent, type MouseEvent, useState } from 'react';
+import { type ChangeEvent, useRef, useState } from 'react';
 import {
   Box,
-  Divider,
   Grid,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
   MenuItem,
-  styled,
   TextField,
-  Typography,
 } from '@mui/material';
-import { Add, ContentCopy, Key, Remove, Storefront, SwapHoriz } from '@mui/icons-material';
+import { SwapHoriz } from '@mui/icons-material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import {
+  VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
+  VirtualizedSidebarList,
+} from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 
 import KnowledgeExchange = Proficiency.KnowledgeExchange;
 import KnowledgeTag = Proficiency.KnowledgeTag;
 
-// matches the monospaced list rows the other boards use, so keys line up while scanning.
-const EntryText = styled(ListItemText)`
-  font-family: monospace;
-`;
+/**
+ * How the list tools know an exchange: by its key, which the event performing the trade names.
+ */
+const EXCHANGE_IDENTITY = keyedByKey<KnowledgeExchange>();
 
 // the three datastores an exchange can hand something over from.
 const OUTPUT_TYPES = [
@@ -49,8 +53,10 @@ const OUTPUT_TYPES = [
 type KnowledgeExchangesTabProps = {
   /** The exchanges as they currently stand. */
   exchanges: KnowledgeExchange[];
-  /** Called with the full replacement list whenever anything changes. */
+  /** Called with the full replacement list whenever a field of an exchange changes. */
   onChange: (updated: KnowledgeExchange[]) => void;
+  /** Rewrites the exchanges through an updater run against the list as it stands; the list tools write this way. */
+  onEdit: (update: (current: KnowledgeExchange[]) => KnowledgeExchange[]) => void;
   /** The kinds of knowledge available to spend, for the picker. */
   tags: KnowledgeTag[];
 };
@@ -82,113 +88,38 @@ const buildEmptyExchange = (): KnowledgeExchange =>
  *
  * Trading converts every whole unit the balance can afford at once. Whatever is left over is smaller
  * than the price of one and stays banked toward the next.
- * @param {KnowledgeExchangesTabProps} props The exchanges, the change handler, and the available kinds.
+ * @param {KnowledgeExchangesTabProps} props The exchanges, the change handlers, and the available kinds.
  */
-const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchangesTabProps) =>
+const KnowledgeExchangesTab = ({ exchanges, onChange, onEdit, tags }: KnowledgeExchangesTabProps) =>
 {
   //region state
   const [ selectedIndex, setSelectedIndex ] = useState<number>(0);
-  const [ contextMenu, setContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
   //endregion state
 
   // the selection is held as an index so that adding and removing rows keeps the cursor somewhere sensible.
   const selectedExchange = exchanges[ selectedIndex ] ?? null;
 
-  //region actions
-  /**
-   * Selects an exchange for editing.
-   * @param {number} index The index of the exchange that was clicked.
-   */
-  const handleListItemOnClickEvent = (index: number) =>
-  {
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Opens the list's context menu where the pointer is.
-   * @param {MouseEvent} event The originating right-click.
-   */
-  const handleListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const next = contextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setContextMenu(next);
-  };
-
-  /**
-   * Closes the list's context menu.
-   */
-  const handleContextMenuOnCloseEvent = () =>
-  {
-    setContextMenu(null);
-  };
-  //endregion actions
+  // add, clone, delete, move, copy and paste exchanges. a clone is a deep copy, so editing its output never edits
+  // the original's.
+  const rowTools = useListRows<KnowledgeExchange, KnowledgeExchange>({
+    listId: `${ConfigFilenames.Proficiency}#knowledgeExchanges`,
+    listLabel: 'Knowledge exchanges',
+    identity: EXCHANGE_IDENTITY,
+    rows: exchanges,
+    edit: onEdit,
+    toRow: (exchange) => exchange,
+    fromRow: (row) => row,
+    blankRow: buildEmptyExchange,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: CLEAN_KEY_LISTS.exchanges.seed,
+  });
 
   //region updates
-  /**
-   * Inserts a blank exchange at a position and selects it.
-   * @param {number} index Where the new exchange should sit.
-   */
-  const handleAddExchange = (index: number) =>
-  {
-    const updated = [ ...exchanges ];
-    updated.splice(index, 0, buildEmptyExchange());
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Copies the selected exchange to a position and selects the copy.
-   * @param {number} index Where the copy should sit.
-   */
-  const handleCloneExchange = (index: number) =>
-  {
-    if (selectedExchange === null)
-    {
-      return;
-    }
-
-    const updated = [ ...exchanges ];
-
-    // the output is copied rather than shared, or editing the copy would silently edit the original.
-    updated.splice(index, 0, {
-      ...selectedExchange,
-      output: { ...selectedExchange.output },
-    });
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Removes an exchange, leaving the cursor on the row that took its place.
-   * @param {number} index The exchange to remove.
-   */
-  const handleDeleteExchange = (index: number) =>
-  {
-    if (exchanges.length === 0)
-    {
-      return;
-    }
-
-    const updated = [ ...exchanges ];
-    updated.splice(index, 1);
-
-    onChange(updated);
-    setSelectedIndex(Math.max(0, Math.min(index, updated.length - 1)));
-  };
-
   /**
    * Applies a partial change to the selected exchange.
    * @param {Partial<KnowledgeExchange>} patch The fields that changed.
@@ -226,19 +157,6 @@ const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchanges
         ...patch,
       },
     });
-  };
-
-  /**
-   * Updates the key the event performing this trade names it by.
-   * @param {ChangeEvent<HTMLInputElement>} event The field's change event.
-   */
-  const handleKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
-  {
-    const cleaned = event.target.value
-      .replace(/[^\w-]/g, '')
-      .toLowerCase();
-
-    patchSelectedExchange({ key: cleaned });
   };
 
   /**
@@ -301,40 +219,26 @@ const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchanges
 
   //region render
   /**
-   * Renders one row of the exchange list.
-   * @param {KnowledgeExchange} exchange The exchange to render.
-   * @param {number} index Its position in the list.
+   * Resolves one row of the exchange list: its key, and what it costs in which kind of knowledge.
+   * @param {number} index The row being drawn.
+   * @returns {VirtualizedSidebarRow} The row.
    */
-  const renderListItem = (
-    exchange: KnowledgeExchange,
-    index: number
-  ) =>
+  const getRow = (index: number): VirtualizedSidebarRow =>
   {
+    const exchange = exchanges[ index ];
+    if (exchange === undefined)
+    {
+      return { type: 'spacer' };
+    }
+
     const label = exchange.key.length > 0
       ? `${exchange.key}: ${exchange.cost} ${exchange.tagKey}`
       : '(unnamed)';
 
-    return (
-      <ListItem
-        key={index}
-        dense
-        disableGutters
-      >
-        <ListItemButton
-          onClick={() => handleListItemOnClickEvent(index)}
-          selected={selectedIndex === index}
-        >
-          <ListItemIcon>
-            {(selectedIndex === index)
-              ? <Storefront color={'secondary'}/>
-              : <SwapHoriz color={'info'}/>}
-          </ListItemIcon>
-          <EntryText
-            primary={label}
-            disableTypography/>
-        </ListItemButton>
-      </ListItem>
-    );
+    return {
+      type: 'item',
+      label,
+    };
   };
   //endregion render
 
@@ -342,17 +246,21 @@ const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchanges
     <Grid container rowSpacing={2} columnSpacing={2} sx={{ height: '100%' }}>
       <Grid size={4}>
         <BoardSectionCard title={'Exchanges'} density={'compact'}>
-          <Box
-            onContextMenu={handleListContextMenu}
-            sx={{
-              cursor: 'context-menu',
-              maxHeight: '70vh',
-              overflowY: 'auto',
-            }}
-          >
-            <List dense>
-              {exchanges.map((exchange, index) => renderListItem(exchange, index))}
-            </List>
+          <Box sx={{ height: '70vh', display: 'flex', flexDirection: 'column' }}>
+            <VirtualizedSidebarList
+              itemCount={exchanges.length}
+              itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+              listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+              labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+              selectedIndex={selectedIndex}
+              getRow={getRow}
+              onSelectIndex={setSelectedIndex}
+              listWrapperRef={listWrapperRef}
+              fillContainer
+              searchable
+              searchLabel={'Search exchanges'}
+              rowTools={rowTools}
+            />
           </Box>
         </BoardSectionCard>
       </Grid>
@@ -370,24 +278,12 @@ const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchanges
             <BoardSectionCard title={'Exchange'}>
               <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                 <Grid size={6}>
-                  <TextField
-                    required
-                    variant={'outlined'}
-                    label={'Key'}
+                  <KeyTextField
                     value={selectedExchange.key}
-                    onChange={handleKeyOnChangeEvent}
-                    size={'small'}
-                    fullWidth
+                    onChange={(key) => patchSelectedExchange({ key })}
+                    normalize={CLEAN_KEY_LISTS.exchanges.normalize}
+                    takenKeys={RowIdentities.otherKeys(EXCHANGE_IDENTITY, exchanges, selectedIndex)}
                     helperText={'What an event names to perform this trade.'}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position={'start'}>
-                            <Key/>
-                          </InputAdornment>
-                        ),
-                      },
-                    }}
                   />
                 </Grid>
 
@@ -476,61 +372,13 @@ const KnowledgeExchangesTab = ({ exchanges, onChange, tags }: KnowledgeExchanges
           : (
             <BoardEmptyState
               icon={<SwapHoriz sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-              message={'Select an exchange from the list, or right-click to add one.'}
+              message={'Select an exchange from the list, or add one with the button under it.'}
             />
           )}
       </Grid>
     </Grid>
 
-    <Menu
-      open={contextMenu !== null}
-      onClose={handleContextMenuOnCloseEvent}
-      anchorReference={'anchorPosition'}
-      anchorPosition={contextMenu !== null
-        ? {
-          top: contextMenu.mouseY,
-          left: contextMenu.mouseX
-        }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddExchange(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleAddExchange(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneExchange(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-
-      <MenuItem dense onClick={() =>
-      {
-        handleDeleteExchange(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Remove/></ListItemIcon>
-        <Typography>Remove Selected</Typography>
-      </MenuItem>
-    </Menu>
+    <BoardNotice notice={notice} onClose={close}/>
   </>;
 };
 

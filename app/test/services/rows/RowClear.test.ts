@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RowClear } from '@services/rows/RowClear.ts';
+import type { KeyedIdentity } from '@services/rows/RowIdentity.ts';
 
 /**
  * Whole-row Clear is how an author wipes a skill, item or enemy back to nothing, the way RPG Maker MZ's
@@ -135,6 +136,28 @@ describe('RowClear', () =>
         .not.toBe(list);
       expect(list[ 0 ].label())
         .toBe('1: Herb');
+    });
+
+    it('resets a keyed row to the list\'s blank row and keeps its own key, through the list\'s identity', () =>
+    {
+      // Arrange- a keyed list, whose rows are known by key and have no id at all.
+      type Quest = { key: string; name: string };
+      const quests: KeyedIdentity<Quest> = {
+        kind: 'keyed',
+        keyOf: (quest) => quest.key,
+        withKey: (quest, key) => ({ ...quest, key: String(key) }),
+        mintKey: (seed) => seed,
+      };
+      const list: Quest[] = [ { key: 'bera', name: 'The Matriarch' }, { key: 'yelena', name: 'The Huntress' } ];
+
+      // Act
+      const cleared = RowClear.apply(list, [ 0 ], { key: '', name: '' }, (row: Quest) => row, quests);
+
+      // Assert- the name reset, the key stayed, and the other row was left alone.
+      expect(cleared[ 0 ])
+        .toEqual({ key: 'bera', name: '' });
+      expect(cleared[ 1 ])
+        .toBe(list[ 1 ]);
     });
   });
 });

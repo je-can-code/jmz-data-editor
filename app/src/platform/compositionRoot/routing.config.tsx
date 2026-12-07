@@ -12,7 +12,7 @@ import MotionConfigBoard from '@boards/motion/MotionConfigBoard.tsx';
 import WeatherConfigBoard from '@boards/weather/WeatherConfigBoard.tsx';
 import NotetagLinesBoard from '@boards/notetagLines/NotetagLinesBoard.tsx';
 import OmniBoard from '@boards/omni/OmniBoard.tsx';
-import { AccountTree, Android, Build, Construction, Diversity3, Hub, Inventory2, LocalHospital, MenuBook, Rule, School, Groups, Shield, ShortText, Thunderstorm, TrendingUp, Waves, Whatshot, } from '@mui/icons-material';
+import { AccountTree, Android, Build, Construction, Diversity3, Face, Hub, Inventory2, LocalHospital, MenuBook, Rule, School, Groups, Shield, ShortText, Thunderstorm, TrendingUp, Waves, Whatshot, } from '@mui/icons-material';
 import IndexBoard from '@boards/_index/IndexBoard.tsx';
 import SkillsBoard from '@boards/skills/SkillsBoard.tsx';
 import StatesBoard from '@boards/states/StatesBoard.tsx';
@@ -20,6 +20,7 @@ import WeaponsBoard from '@boards/weapons/WeaponsBoard.tsx';
 import ArmorsBoard from '@boards/armors/ArmorsBoard.tsx';
 import ItemsBoard from '@boards/items/ItemsBoard.tsx';
 import ClassesBoard from '@boards/classes/ClassesBoard.tsx';
+import ActorsBoard from '@boards/actors/ActorsBoard.tsx';
 
 const indexBoard: BoardDefinition = {
   id: 'root',
@@ -29,6 +30,17 @@ const indexBoard: BoardDefinition = {
   guard: () => true,
   icon: <Hub/>,
   featureFlag: 'root'
+};
+
+const actorsBoard: BoardDefinition = {
+  id: 'actors',
+  title: 'Actors',
+  path: '/actors',
+  component: ActorsBoard,
+  guard: () => true,
+  icon: <Face fontSize={'small'}/>,
+  featureFlag: 'db.actors',
+  group: 'Database',
 };
 
 const enemyBoard: BoardDefinition = {
@@ -231,6 +243,7 @@ const itemsBoard: BoardDefinition = {
 
 const APP_ROUTES: BoardDefinition[] = [
   indexBoard,
+  actorsBoard,
   classesBoard,
   enemyBoard,
   skillsBoard,

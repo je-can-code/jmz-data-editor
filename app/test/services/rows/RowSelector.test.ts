@@ -353,3 +353,106 @@ describe('RowSelector', () =>
     });
   });
 });
+
+/**
+ * A board that keeps a copy of the row it shows fills that copy by itself on load, and waits while a link in the
+ * address bar names a row the list tools are about to select. The list tools write every shown row back into the
+ * address bar, so the link usually names the row already selected; a board that waited then would show nothing at
+ * all. `awaitsLink` and `ownPick` owe the boards exactly that distinction.
+ */
+describe('RowSelector.awaitsLink', () =>
+{
+  it('waits for a link naming a different row', () =>
+  {
+    // Arrange
+    const linkedIndex = 7;
+
+    // Act
+    const waits = RowSelector.awaitsLink(0, linkedIndex);
+
+    // Assert
+    expect(waits)
+      .toBe(true);
+  });
+
+  it('does not wait for a link naming the row already selected', () =>
+  {
+    // Arrange- coming back to the board through the rail, which carries the address along.
+    const linkedIndex = 0;
+
+    // Act
+    const waits = RowSelector.awaitsLink(0, linkedIndex);
+
+    // Assert
+    expect(waits)
+      .toBe(false);
+  });
+
+  it('does not wait with no link at all', () =>
+  {
+    // Arrange
+    const linkedIndex = -1;
+
+    // Act
+    const waits = RowSelector.awaitsLink(3, linkedIndex);
+
+    // Assert
+    expect(waits)
+      .toBe(false);
+  });
+});
+
+describe('RowSelector.ownPick', () =>
+{
+  it('shows the selected row when the link names that same row', () =>
+  {
+    // Arrange- a reload cleared the copy, and the address bar still names row 4.
+    const selectedIndex = 4;
+
+    // Act
+    const index = RowSelector.ownPick(10, selectedIndex, 4);
+
+    // Assert
+    expect(index)
+      .toBe(4);
+  });
+
+  it('shows nothing yet while a link names another row', () =>
+  {
+    // Arrange
+    const selectedIndex = 0;
+
+    // Act
+    const index = RowSelector.ownPick(10, selectedIndex, 6);
+
+    // Assert
+    expect(index)
+      .toBe(-1);
+  });
+
+  it('falls back to the first row when the selection lies outside the list', () =>
+  {
+    // Arrange- the list reloaded shorter than the selection.
+    const selectedIndex = 12;
+
+    // Act
+    const index = RowSelector.ownPick(10, selectedIndex, -1);
+
+    // Assert
+    expect(index)
+      .toBe(0);
+  });
+
+  it('shows nothing for an empty list', () =>
+  {
+    // Arrange
+    const rowCount = 0;
+
+    // Act
+    const index = RowSelector.ownPick(rowCount, 0, -1);
+
+    // Assert
+    expect(index)
+      .toBe(-1);
+  });
+});

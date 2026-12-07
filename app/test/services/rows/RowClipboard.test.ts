@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import { ROW_CLIPBOARD_FORMAT, RowClipboard, type RowPasteWrite } from '@services/rows/RowClipboard.ts';
+import type { KeyedIdentity } from '@services/rows/RowIdentity.ts';
 
 /**
  * Whole-row copy and paste is how an author builds a new skill, item or enemy from one that already works,
@@ -498,6 +499,34 @@ describe('RowClipboard', () =>
       // Assert- the last two rows took the copies, under their own ids.
       expect(pasted.map((row) => row.label()))
         .toEqual([ '1: Herb', '2: Tonic', '3: Potion', '4: Ether' ]);
+    });
+
+    it('gives a keyed row the copied content and keeps its own key, through the list\'s identity', () =>
+    {
+      // Arrange- a keyed list, whose rows are known by key and have no id at all.
+      type Quest = { key: string; name: string };
+      const quests: KeyedIdentity<Quest> = {
+        kind: 'keyed',
+        keyOf: (quest) => quest.key,
+        withKey: (quest, key) => ({ ...quest, key: String(key) }),
+        mintKey: (seed) => seed,
+      };
+      const list: Quest[] = [ { key: 'bera', name: 'The Matriarch' }, { key: 'yelena', name: 'The Huntress' } ];
+      const plan: RowPasteWrite = {
+        outcome: 'paste',
+        startIndex: 1,
+        rows: [ { key: 'copied', name: 'Grudj' } ],
+        droppedCount: 0,
+      };
+
+      // Act
+      const pasted = RowClipboard.apply(list, plan, (row: Quest) => row, quests);
+
+      // Assert- the name came across, the key did not.
+      expect(pasted[ 1 ])
+        .toEqual({ key: 'yelena', name: 'Grudj' });
+      expect(pasted[ 0 ])
+        .toBe(list[ 0 ]);
     });
   });
 });

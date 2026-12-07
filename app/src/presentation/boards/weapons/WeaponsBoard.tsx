@@ -10,9 +10,7 @@ import {
   Tabs,
   TextField,
   Typography,
-} from '@mui/material';
-import { FixedSizeList } from 'react-window';
-import { Build } from '@mui/icons-material';
+} from '@mui/material';import { Build } from '@mui/icons-material';
 import { MuiSnackbarSeverity, MuiSnackbarVariant } from '@core/enums/MuiSnackbar.ts';
 import NumberInputWithLabel from '../../../components/core/NumberInputWithLabel.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
@@ -47,8 +45,9 @@ import { StealRatesFields } from '@presentation/components/resources/StealRatesF
 import { IngredientTypeChips } from '@presentation/components/crafting/IngredientTypeChips.tsx';
 import { useCrafting } from '@presentation/context/resources/crafting.context.tsx';
 import { SystemService } from '@services/SystemService.ts';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_WEAPON_ROW } from '@services/rows/RowClear.ts';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import RPG_Trait = Rmmz.Data.RPG_Trait;
 
@@ -85,7 +84,6 @@ function WeaponsBoard()
     variant: MuiSnackbarVariant;
   }>({ open: false, message: '', severity: MuiSnackbarSeverity.Success, variant: MuiSnackbarVariant.Filled });
 
-  const listRef = useRef<FixedSizeList>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
 
   const selectedWeapon = weapons[ selectedIndex ] ?? null;
@@ -177,24 +175,24 @@ function WeaponsBoard()
   const canReload = !loading && !isSaving && !!rmmzDataPath;
   const canSave = canReload && hasUnsavedEdits;
 
-  // copy and paste whole weapons like any other edit, saved the normal way.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.Weapons,
+  // add, clone, delete, copy and paste whole weapons like any other edit, saved the normal way.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.Weapons,
+    identity: NUMBERED,
+    rows: weapons,
+    edit: setData,
+    toRow: (weapon) => weapon.toRmmz(),
+    fromRow: (row) => new RPG_WeaponDomainModel(row),
+    blankRow: () => BLANK_WEAPON_ROW,
     selectedIndex,
     onSelectIndex: setSelectedIndex,
     listWrapperRef,
-    getRows: () => weapons,
-    toRow: (weapon) => weapon.toRmmz(),
-    fromRow: (row) => new RPG_WeaponDomainModel(row),
-    blankRow: BLANK_WEAPON_ROW,
-    applyPaste: setData,
     notify: (message, severity) => setSnackbar({ open: true, message, severity, variant: MuiSnackbarVariant.Filled }),
+    urlParam: 'weaponId',
   });
 
   const sidebar = (
-    <VirtualizedSidebarList
-      ref={listRef}
-      itemCount={weapons.length}
+    <VirtualizedSidebarList      itemCount={weapons.length}
       itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
       listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
       labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
@@ -205,7 +203,7 @@ function WeaponsBoard()
       fillContainer
       searchable
       searchLabel={'Search weapons'}
-      rowClipboard={rowClipboard}
+      rowTools={rowTools}
     />
   );
 

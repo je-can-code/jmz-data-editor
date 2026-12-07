@@ -8,6 +8,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import {
   createCompositeConfigContext,
   type CompositeConfigContextValue,
+  listEditor,
 } from '@presentation/context/resources/factories/composite-config.factory.tsx';
 import { executeLoad, executeSave } from '@services/DataService.ts';
 import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
@@ -186,5 +187,78 @@ describe('composite-config.factory', () =>
     // Assert.
     expect([ current().config?.recipes, current().hasUnsavedEdits ])
       .toStrictEqual([ [ 'Stew' ], false ]);
+  });
+});
+
+/**
+ * The list tools write a composite config's lists through `listEditor`, and its contract is what keeps two writes in
+ * one event from losing one: the update runs against the config as it stands when the write lands, and changes its
+ * own list alone. A list a hand-edited file left out reads as empty, the way the readers take it, and nothing is
+ * written before the file has loaded.
+ */
+describe('listEditor', () =>
+{
+  /**
+   * A config shaped like the crafting file's two lists.
+   */
+  type Config = { recipes: string[]; categories: string[] };
+
+  /**
+   * Runs whatever a writer hands its setter against a config, the way React runs an updater.
+   * @param {Config | null} prev The config as it stands.
+   * @returns {{ setConfig: React.Dispatch<React.SetStateAction<Config | null>>, written: () => Config | null }}
+   * The setter, and what it last wrote.
+   */
+  const fakeSetter = (prev: Config | null) =>
+  {
+    let written: Config | null = prev;
+    const setConfig: React.Dispatch<React.SetStateAction<Config | null>> = (next) =>
+    {
+      written = typeof next === 'function'
+        ? next(written)
+        : next;
+    };
+
+    return { setConfig, written: () => written };
+  };
+
+  it('rewrites its own list from the config as it stands, leaving the other lists alone', () =>
+  {
+    // Arrange
+    const { setConfig, written } = fakeSetter({ recipes: [ 'Stew' ], categories: [ 'Soups' ] });
+
+    // Act
+    listEditor(setConfig, 'recipes')((recipes) => [ ...recipes, 'Pie' ]);
+    listEditor(setConfig, 'recipes')((recipes) => [ ...recipes, 'Tart' ]);
+
+    // Assert
+    expect(written())
+      .toStrictEqual({ recipes: [ 'Stew', 'Pie', 'Tart' ], categories: [ 'Soups' ] });
+  });
+
+  it('reads a list the file left out as empty', () =>
+  {
+    // Arrange- a hand-edited file with no categories at all.
+    const { setConfig, written } = fakeSetter({ recipes: [ 'Stew' ] } as Config);
+
+    // Act
+    listEditor(setConfig, 'categories')((categories) => [ ...categories, 'Soups' ]);
+
+    // Assert
+    expect(written())
+      .toStrictEqual({ recipes: [ 'Stew' ], categories: [ 'Soups' ] });
+  });
+
+  it('writes nothing before the file has loaded', () =>
+  {
+    // Arrange
+    const { setConfig, written } = fakeSetter(null);
+
+    // Act
+    listEditor(setConfig, 'recipes')((recipes) => [ ...recipes, 'Pie' ]);
+
+    // Assert
+    expect(written())
+      .toBeNull();
   });
 });

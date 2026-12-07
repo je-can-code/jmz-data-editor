@@ -1,5 +1,4 @@
-import { ChangeEvent, MouseEvent, useEffect, useRef, useState } from 'react';
-import type { FixedSizeList } from 'react-window';
+import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
   Accordion,
   AccordionDetails,
@@ -8,16 +7,13 @@ import {
   Autocomplete,
   Box,
   Chip,
-  Divider,
   FormControl,
   IconButton,
-  InputAdornment,
   InputLabel,
   List,
   ListItem,
   ListItemButton,
   ListItemText,
-  Menu,
   MenuItem,
   Select,
   Snackbar,
@@ -41,7 +37,6 @@ import {
   DeleteOutline,
   Edit,
   ExpandMore,
-  Key,
   Style,
   Visibility,
   VisibilityOff,
@@ -59,7 +54,8 @@ import { IconIndexField } from '@presentation/components/icons/IconIndexField.ts
 
 import EditorBoardSplitLayout from '@presentation/components/board/EditorBoardSplitLayout.tsx';
 import { useQuests } from '@presentation/context/resources/quests.context.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import { useRowRevisionEffect } from '@presentation/hooks/useRowRevisionEffect.ts';
 import {
   VirtualizedSidebarList,
   virtualizedSidebarColumnWidth,
@@ -67,6 +63,13 @@ import {
   VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
 } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import { RowToolsBar, SELF_DRAWN_ROWS_STYLE } from '@presentation/components/board/RowToolsBar.tsx';
+import { RowToolsMenu } from '@presentation/components/board/RowToolsMenu.tsx';
+import { dragRowSx, RowGrip } from '@presentation/components/board/RowGrip.tsx';
+import { useRowDrag } from '@presentation/hooks/useRowDrag.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { categoryDeleteCheck, tagDeleteCheck } from '@services/quests/QuestListChecks.ts';import { RowSelector } from '@services/rows/RowSelector.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 import Configuration = Questopedia.Configuration;
 import OmniQuest = Questopedia.OmniQuest;
 import OmniTag = Questopedia.OmniTag;
@@ -78,6 +81,31 @@ import FetchData = Questopedia.FetchData;
 import SlayData = Questopedia.SlayData;
 import QuestData = Questopedia.QuestData;
 
+/**
+ * How the list tools know a quest, a category and a tag: each by its key.
+ */
+const QUEST_IDENTITY = keyedByKey<OmniQuest>();
+const CATEGORY_IDENTITY = keyedByKey<OmniCategory>();
+const TAG_IDENTITY = keyedByKey<OmniTag>();
+
+/**
+ * The content of a brand-new category, before the list tools give it its key.
+ * @returns {OmniCategory} The category.
+ */
+const buildNewCategory = (): OmniCategory =>
+{
+  return { key: 'newCategory', name: 'NEW', iconIndex: -1 } as OmniCategory;
+};
+
+/**
+ * The content of a brand-new tag, before the list tools give it its key.
+ * @returns {OmniTag} The tag.
+ */
+const buildNewTag = (): OmniTag =>
+{
+  return { key: 'newTag', name: 'NEW', iconIndex: -1 } as OmniTag;
+};
+
 const QuestBoard = () =>
 {
   const {
@@ -87,23 +115,23 @@ const QuestBoard = () =>
     setQuests,
     setTags,
     setCategories,
+    editQuests,
+    editTags,
+    editCategories,
     save,
     reload,
     loading,
     hasUnsavedEdits,
   } = useQuests();
 
-  const listRef = useRef<FixedSizeList>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
+  const categoryListWrapperRef = useRef<HTMLDivElement>(null);
+  const tagListWrapperRef = useRef<HTMLDivElement>(null);
 
   const [ tabIndex, setTabIndex ] = useState(0);
 
   const [ selectedQuest, setSelectedQuest ] = useState<OmniQuest | null>(null);
   const [ selectedQuestIndex, setSelectedQuestIndex ] = useState<number>(0);
-  const [ questListContextMenu, setQuestListContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
 
   const [ objectives, setObjectives ] = useState<OmniObjective[]>([]);
   const [ expandedObjectiveIdx, setExpandedObjectiveIdx ] = useState<number | null>(0);
@@ -154,16 +182,6 @@ const QuestBoard = () =>
     }
   };
 
-  const handleQuestListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-    setQuestListContextMenu(prev =>
-      prev === null
-        ? { mouseX: event.clientX + 2, mouseY: event.clientY - 6 }
-        : null
-    );
-  };
-
   const updateQuest = (updatedQuest: OmniQuest, questIndex: number) =>
   {
     setSelectedQuest(updatedQuest);
@@ -186,15 +204,25 @@ const QuestBoard = () =>
   const handleQuestListItemOnClickEvent = (index: number) =>
   {
     setSelectedQuestIndex(index);
-    if (quests.length > 0)
+
+    // -1 is an emptied list, which shows nothing; the copy and its objectives are cleared with it, or the next edit
+    // would write a deleted quest back.
+    const quest = index < 0
+      ? undefined
+      : quests[ index ];
+    if (quest === undefined)
     {
-      const quest = quests.at(index)!;
-      setSelectedQuest(quest);
-      setApplicableTags(quest.tagKeys);
-      setObjectives(quest.objectives);
-      setExpandedObjectiveIdx(quest.objectives.length > 0 ? 0 : null);
-      updateUrl(quest);
+      setSelectedQuest(null);
+      setApplicableTags([]);
+      setObjectives([]);
+      setExpandedObjectiveIdx(null);
+      return;
     }
+
+    setSelectedQuest(quest);
+    setApplicableTags(quest.tagKeys);
+    setObjectives(quest.objectives);
+    setExpandedObjectiveIdx(quest.objectives.length > 0 ? 0 : null);
   };
 
   const patchQuest = (patch: Partial<OmniQuest>) =>
@@ -229,10 +257,15 @@ const QuestBoard = () =>
     } as OmniObjective;
   };
 
+  /**
+   * The content of a brand-new quest, before the list tools give it its key: filed under the first category, with
+   * one objective to start from.
+   * @returns {OmniQuest} The quest.
+   */
   const buildNewQuest = (): OmniQuest =>
   {
     return {
-      key: 'neo-9999',
+      key: 'newQuest',
       name: 'The New Quest!',
       overview: 'Its a new quest to do new things.',
       tagKeys: [],
@@ -241,26 +274,6 @@ const QuestBoard = () =>
       unknownHint: '',
       objectives: [ buildNewObjective(0) ],
     } as OmniQuest;
-  };
-
-  const handleAddNewQuest = (index: number) =>
-  {
-    setQuests(quests.toSpliced(index, 0, buildNewQuest()));
-  };
-
-  const handleCloneQuest = (index: number) =>
-  {
-    if (!selectedQuest) return;
-    const newQuest = {
-      ...selectedQuest,
-      objectives: selectedQuest.objectives.toSpliced(0, 0),
-    } as OmniQuest;
-    setQuests(quests.toSpliced(index, 0, newQuest));
-  };
-
-  const handleDeleteQuest = (index: number) =>
-  {
-    setQuests(quests.toSpliced(index, 1));
   };
 
   const handleAddNewObjective = (insertAt: number, newId: number) =>
@@ -332,13 +345,17 @@ const QuestBoard = () =>
   const handleCategoryListItemOnClickEvent = (index: number) =>
   {
     setSelectedCategoryIndex(index);
-    if (categories.length > 0) setSelectedCategory(categories.at(index)!);
+
+    // -1 is an emptied list, which shows nothing.
+    setSelectedCategory(index < 0
+      ? null
+      : categories[ index ] ?? null);
   };
 
-  const handleCategoryKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
+  const handleCategoryKeyOnChangeEvent = (key: string) =>
   {
     if (!selectedCategory) return;
-    const updated = { ...selectedCategory, key: event.target.value } as OmniCategory;
+    const updated = { ...selectedCategory, key } as OmniCategory;
     setSelectedCategory(updated);
     setCategories(categories.with(selectedCategoryIndex, updated));
   };
@@ -359,57 +376,20 @@ const QuestBoard = () =>
     setCategories(categories.with(selectedCategoryIndex, updated));
   };
 
-  const handleAddNewCategory = () =>
-  {
-    const newCategory = {
-      key: `new-category-${categories.length}`,
-      name: 'NEW',
-      iconIndex: -1,
-    } as OmniCategory;
-    const updatedCategories = categories.toSpliced(selectedCategoryIndex, 0, newCategory);
-    setCategories(updatedCategories);
-  };
-
-  const handleCloneCategory = (index: number) =>
-  {
-    if (!selectedCategory) return;
-    const cloned = {
-      key: `${selectedCategory.key}-COPY`,
-      name: selectedCategory.name,
-      iconIndex: selectedCategory.iconIndex,
-    } as OmniCategory;
-    setCategories(categories.toSpliced(index + 1, 0, cloned));
-  };
-
-  const handleDeleteCategory = (index: number) =>
-  {
-    if (categories.length === 1)
-    {
-      handleSnack('Cannot delete last category; consider modifying it instead.', MuiSnackbarSeverity.Error);
-      return;
-    }
-    const affectedQuests = quests.filter(quest => quest.categoryKey === categories[index].key);
-    if (affectedQuests.length > 0)
-    {
-      handleSnack(`${affectedQuests.length} quests had this category applied.`, MuiSnackbarSeverity.Warning);
-    }
-    const updatedCategories = categories.toSpliced(index, 1);
-    setCategories(updatedCategories);
-    const nextIdx = Math.min(selectedCategoryIndex, updatedCategories.length - 1);
-    setSelectedCategoryIndex(nextIdx);
-    setSelectedCategory(updatedCategories.at(nextIdx) ?? null);
-  };
-
   const handleTagListItemOnClickEvent = (index: number) =>
   {
     setSelectedTagIndex(index);
-    if (tags.length > 0) setSelectedTag(tags.at(index)!);
+
+    // -1 is an emptied list, which shows nothing.
+    setSelectedTag(index < 0
+      ? null
+      : tags[ index ] ?? null);
   };
 
-  const handleTagKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
+  const handleTagKeyOnChangeEvent = (key: string) =>
   {
     if (!selectedTag) return;
-    const updated = { ...selectedTag, key: event.target.value } as OmniTag;
+    const updated = { ...selectedTag, key } as OmniTag;
     setSelectedTag(updated);
     setTags(tags.with(selectedTagIndex, updated));
   };
@@ -428,37 +408,6 @@ const QuestBoard = () =>
     const updated = { ...selectedTag, iconIndex: value < -1 ? -1 : value } as OmniTag;
     setSelectedTag(updated);
     setTags(tags.with(selectedTagIndex, updated));
-  };
-
-  const handleAddNewTag = () =>
-  {
-    const newTag = { key: `new-tag-${tags.length}`, name: 'NEW', iconIndex: -1 } as OmniTag;
-    setTags(tags.toSpliced(selectedTagIndex, 0, newTag));
-  };
-
-  const handleCloneTag = (index: number) =>
-  {
-    if (!selectedTag) return;
-    const cloned = {
-      key: `${selectedTag.key}-COPY`,
-      name: selectedTag.name,
-      iconIndex: selectedTag.iconIndex,
-    } as OmniTag;
-    setTags(tags.toSpliced(index + 1, 0, cloned));
-  };
-
-  const handleDeleteTag = (index: number) =>
-  {
-    const affectedQuests = quests.filter(quest => quest.tagKeys.includes(tags[index].key));
-    if (affectedQuests.length > 0)
-    {
-      handleSnack(`${affectedQuests.length} quests had this tag applied.`, MuiSnackbarSeverity.Warning);
-    }
-    const updatedTags = tags.toSpliced(index, 1);
-    setTags(updatedTags);
-    const nextIdx = Math.min(selectedTagIndex, updatedTags.length - 1);
-    setSelectedTagIndex(nextIdx);
-    setSelectedTag(updatedTags.at(nextIdx) ?? null);
   };
 
   const QUEST_LABEL_MIN_CH = 40;
@@ -484,19 +433,86 @@ const QuestBoard = () =>
 
   const selectedTagObjects = tags.filter(t => applicableTags.includes(t.key));
 
-  const { updateUrl, linkedIndex } = useUrlSelection(
-    'questKey',
-    quests,
-    (q) => q.key,
-    (index) => handleQuestListItemOnClickEvent(index),
-    (index) => listRef.current?.scrollToItem(index, 'smart')
-  );
+  // add, clone, delete, move, copy and paste quests, with the selected quest kept in the address bar. a clone copies
+  // the whole quest under a new key, objectives and all.
+  const questTools = useListRows<OmniQuest, OmniQuest>({
+    listId: `${ConfigFilenames.Quests}#quests`,
+    listLabel: 'Quests',
+    identity: QUEST_IDENTITY,
+    rows: quests,
+    edit: editQuests,
+    toRow: (quest) => quest,
+    fromRow: (row) => row,
+    blankRow: buildNewQuest,
+    selectedIndex: selectedQuestIndex,
+    onSelectIndex: handleQuestListItemOnClickEvent,
+    listWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newQuest',
+    urlParam: 'questKey',
+  });
 
+  // the categories and tags draw their own two-line rows, and each mounts the tools' bar and menu itself. neither
+  // can be deleted without saying how many quests lose one, and the last category can't be deleted at all.
+  const categoryTools = useListRows<OmniCategory, OmniCategory>({
+    listId: `${ConfigFilenames.Quests}#categories`,
+    listLabel: 'Quest categories',
+    identity: CATEGORY_IDENTITY,
+    rows: categories,
+    edit: editCategories,
+    toRow: (category) => category,
+    fromRow: (row) => row,
+    blankRow: buildNewCategory,
+    selectedIndex: selectedCategoryIndex,
+    onSelectIndex: handleCategoryListItemOnClickEvent,
+    listWrapperRef: categoryListWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newCategory',
+    deleteCheck: (rows, indices) => categoryDeleteCheck(rows, indices, quests),
+  });
+  const tagTools = useListRows<OmniTag, OmniTag>({
+    listId: `${ConfigFilenames.Quests}#tags`,
+    listLabel: 'Quest tags',
+    identity: TAG_IDENTITY,
+    rows: tags,
+    edit: editTags,
+    toRow: (tag) => tag,
+    fromRow: (row) => row,
+    blankRow: buildNewTag,
+    selectedIndex: selectedTagIndex,
+    onSelectIndex: handleTagListItemOnClickEvent,
+    listWrapperRef: tagListWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newTag',
+    deleteCheck: (rows, indices) => tagDeleteCheck(rows, indices, quests),
+  });
+
+  // the categories and tags drag by their grips; the quests drag in the shared list, which wires its own.
+  const categoryDrag = useRowDrag({
+    rowTools: categoryTools,
+    rowCount: categories.length,
+    listElement: () => categoryListWrapperRef.current,
+  });
+  const tagDrag = useRowDrag({
+    rowTools: tagTools,
+    rowCount: tags.length,
+    listElement: () => tagListWrapperRef.current,
+  });
+
+  // a clear, paste or structural edit replaced rows under a selection, so show each list's row as it now stands.
+  useRowRevisionEffect(questTools.rowRevision, () => handleQuestListItemOnClickEvent(selectedQuestIndex));
+  useRowRevisionEffect(categoryTools.rowRevision, () => handleCategoryListItemOnClickEvent(selectedCategoryIndex));
+  useRowRevisionEffect(tagTools.rowRevision, () => handleTagListItemOnClickEvent(selectedTagIndex));
+
+  const { linkedIndex } = questTools;
+
+  // with no quest shown- on load, or after a reload cleared it- show the selected one, unless a link is about to pick
+  // another.
   useEffect(() =>
   {
-    if (quests.length === 0) return;
-    if (linkedIndex !== -1) return;
-    if (selectedQuest === null) handleQuestListItemOnClickEvent(0);
+    if (selectedQuest !== null) return;
+    const index = RowSelector.ownPick(quests.length, selectedQuestIndex, linkedIndex);
+    if (index !== -1) handleQuestListItemOnClickEvent(index);
   }, [ quests ]);
 
   useEffect(() =>
@@ -548,7 +564,6 @@ const QuestBoard = () =>
         sidebarColumnWidth={questBoardListColumnWidth}
         sidebar={
           <VirtualizedSidebarList
-            ref={listRef}
             itemCount={quests.length}
             itemSize={30}
             fillContainer
@@ -557,8 +572,8 @@ const QuestBoard = () =>
             selectedIndex={selectedQuestIndex}
             getRow={getQuestSidebarRow}
             onSelectIndex={(index) => handleQuestListItemOnClickEvent(index)}
-            onContextMenu={handleQuestListContextMenu}
             listWrapperRef={listWrapperRef}
+            rowTools={questTools}
           />
         }
       >
@@ -586,6 +601,7 @@ const QuestBoard = () =>
                         <KeyTextField
                           value={selectedQuest.key}
                           onChange={(input) => patchQuest({ key: input })}
+                          takenKeys={RowIdentities.otherKeys(QUEST_IDENTITY, quests, selectedQuestIndex)}
                         />
                       </Box>
                       <TextField
@@ -919,47 +935,37 @@ const QuestBoard = () =>
         {tabIndex === 1 && (
           <Stack direction={'row'} spacing={2} sx={{ height: '100%' }}>
             <Box sx={{ width: 280, flexShrink: 0 }}>
-              <BoardSectionCard
-                title={'Categories'}
-                density={'compact'}
-                actions={
-                  <Tooltip title={'Add category'}>
-                    <IconButton size={'small'} color={'success'} onClick={handleAddNewCategory}>
-                      <Add fontSize={'small'}/>
-                    </IconButton>
-                  </Tooltip>
-                }
-              >
-                <List dense disablePadding>
-                  {categories.map((category, index) => (
-                    <ListItem
-                      key={`${category.key}-${index}`}
-                      disablePadding
-                      secondaryAction={
-                        <Stack direction={'row'} spacing={0}>
-                          <Tooltip title={'Clone'}>
-                            <IconButton size={'small'} onClick={() => handleCloneCategory(index)}>
-                              <ContentCopy fontSize={'small'}/>
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title={'Delete'}>
-                            <IconButton size={'small'} color={'error'} onClick={() => handleDeleteCategory(index)}>
-                              <DeleteOutline fontSize={'small'}/>
-                            </IconButton>
-                          </Tooltip>
-                        </Stack>
-                      }
-                    >
-                      <ListItemButton
-                        selected={selectedCategoryIndex === index}
-                        onClick={() => handleCategoryListItemOnClickEvent(index)}
-                        sx={{ pr: 8 }}
-                      >
-                        <ListItemText primary={category.name} secondary={category.key}/>
-                      </ListItemButton>
-                    </ListItem>
-                  ))}
-                </List>
+              <BoardSectionCard title={'Categories'} density={'compact'}>
+                <div
+                  ref={categoryListWrapperRef}
+                  tabIndex={0}
+                  role={'listbox'}
+                  onKeyDown={categoryTools.onListKeyDown}
+                  style={{ ...SELF_DRAWN_ROWS_STYLE, cursor: 'context-menu' }}
+                >
+                  <List dense disablePadding>
+                    {categories.map((category, index) => (
+                      <ListItem key={`${category.key}-${index}`} disablePadding data-row-index={index}>
+                        <ListItemButton
+                          selected={categoryTools.isSelected(index)}
+                          onMouseDown={(event) =>
+                          {
+                            // keep keyboard focus on the list, so Del, the arrows and the copy keys keep working.
+                            event.preventDefault();
+                          }}
+                          onClick={(event) => categoryTools.onRowClick(index, event)}
+                          onContextMenu={(event) => categoryTools.onRowContextMenu(index, event)}
+                          sx={dragRowSx(categoryDrag, index, categories.length)}
+                        >
+                          <RowGrip {...categoryDrag.gripProps(index)}/>
+                          <ListItemText primary={category.name} secondary={category.key}/>
+                        </ListItemButton>
+                      </ListItem>
+                    ))}
+                  </List>
+                </div>
+                <RowToolsMenu {...categoryTools.menu}/>
+                <RowToolsBar {...categoryTools.bar}/>
               </BoardSectionCard>
             </Box>
 
@@ -968,20 +974,13 @@ const QuestBoard = () =>
                 <BoardSectionCard title={'Category'}>
                   <Stack spacing={2}>
                     <Tooltip title={'Modifying the key will require updating quests associated with this category.'}>
-                      <TextField
-                        required
-                        variant={'outlined'}
-                        label={'Key'}
-                        value={selectedCategory.key}
-                        onChange={handleCategoryKeyOnChangeEvent}
-                        size={'small'}
-                        fullWidth
-                        slotProps={{
-                          input: {
-                            startAdornment: <InputAdornment position={'start'}><Key/></InputAdornment>
-                          }
-                        }}
-                      />
+                      <div>
+                        <KeyTextField
+                          value={selectedCategory.key}
+                          onChange={handleCategoryKeyOnChangeEvent}
+                          takenKeys={RowIdentities.otherKeys(CATEGORY_IDENTITY, categories, selectedCategoryIndex)}
+                        />
+                      </div>
                     </Tooltip>
                     <TextField
                       variant={'outlined'}
@@ -1005,47 +1004,37 @@ const QuestBoard = () =>
         {tabIndex === 2 && (
           <Stack direction={'row'} spacing={2} sx={{ height: '100%' }}>
             <Box sx={{ width: 280, flexShrink: 0 }}>
-              <BoardSectionCard
-                title={'Tags'}
-                density={'compact'}
-                actions={
-                  <Tooltip title={'Add tag'}>
-                    <IconButton size={'small'} color={'success'} onClick={handleAddNewTag}>
-                      <Add fontSize={'small'}/>
-                    </IconButton>
-                  </Tooltip>
-                }
-              >
-                <List dense disablePadding>
-                  {tags.map((tag, index) => (
-                    <ListItem
-                      key={`${tag.key}-${index}`}
-                      disablePadding
-                      secondaryAction={
-                        <Stack direction={'row'} spacing={0}>
-                          <Tooltip title={'Clone'}>
-                            <IconButton size={'small'} onClick={() => handleCloneTag(index)}>
-                              <ContentCopy fontSize={'small'}/>
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title={'Delete'}>
-                            <IconButton size={'small'} color={'error'} onClick={() => handleDeleteTag(index)}>
-                              <DeleteOutline fontSize={'small'}/>
-                            </IconButton>
-                          </Tooltip>
-                        </Stack>
-                      }
-                    >
-                      <ListItemButton
-                        selected={selectedTagIndex === index}
-                        onClick={() => handleTagListItemOnClickEvent(index)}
-                        sx={{ pr: 8 }}
-                      >
-                        <ListItemText primary={tag.name} secondary={tag.key}/>
-                      </ListItemButton>
-                    </ListItem>
-                  ))}
-                </List>
+              <BoardSectionCard title={'Tags'} density={'compact'}>
+                <div
+                  ref={tagListWrapperRef}
+                  tabIndex={0}
+                  role={'listbox'}
+                  onKeyDown={tagTools.onListKeyDown}
+                  style={{ ...SELF_DRAWN_ROWS_STYLE, cursor: 'context-menu' }}
+                >
+                  <List dense disablePadding>
+                    {tags.map((tag, index) => (
+                      <ListItem key={`${tag.key}-${index}`} disablePadding data-row-index={index}>
+                        <ListItemButton
+                          selected={tagTools.isSelected(index)}
+                          onMouseDown={(event) =>
+                          {
+                            // keep keyboard focus on the list, so Del, the arrows and the copy keys keep working.
+                            event.preventDefault();
+                          }}
+                          onClick={(event) => tagTools.onRowClick(index, event)}
+                          onContextMenu={(event) => tagTools.onRowContextMenu(index, event)}
+                          sx={dragRowSx(tagDrag, index, tags.length)}
+                        >
+                          <RowGrip {...tagDrag.gripProps(index)}/>
+                          <ListItemText primary={tag.name} secondary={tag.key}/>
+                        </ListItemButton>
+                      </ListItem>
+                    ))}
+                  </List>
+                </div>
+                <RowToolsMenu {...tagTools.menu}/>
+                <RowToolsBar {...tagTools.bar}/>
               </BoardSectionCard>
             </Box>
 
@@ -1054,20 +1043,13 @@ const QuestBoard = () =>
                 <BoardSectionCard title={'Tag'}>
                   <Stack spacing={2}>
                     <Tooltip title={'Modifying the key will require updating quests associated with this tag.'}>
-                      <TextField
-                        required
-                        variant={'outlined'}
-                        label={'Key'}
-                        value={selectedTag.key}
-                        onChange={handleTagKeyOnChangeEvent}
-                        size={'small'}
-                        fullWidth
-                        slotProps={{
-                          input: {
-                            startAdornment: <InputAdornment position={'start'}><Key/></InputAdornment>
-                          }
-                        }}
-                      />
+                      <div>
+                        <KeyTextField
+                          value={selectedTag.key}
+                          onChange={handleTagKeyOnChangeEvent}
+                          takenKeys={RowIdentities.otherKeys(TAG_IDENTITY, tags, selectedTagIndex)}
+                        />
+                      </div>
                     </Tooltip>
                     <TextField
                       variant={'outlined'}
@@ -1100,58 +1082,6 @@ const QuestBoard = () =>
         {snackMessage}
       </Alert>
     </Snackbar>
-
-    <Menu
-      open={questListContextMenu !== null}
-      onClose={() => setQuestListContextMenu(null)}
-      anchorReference={'anchorPosition'}
-      anchorPosition={questListContextMenu !== null
-        ? { top: questListContextMenu.mouseY, left: questListContextMenu.mouseX }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddNewQuest(selectedQuestIndex);
-        setQuestListContextMenu(null);
-      }}>
-        <Add sx={{ mr: 1 }}/>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-      <MenuItem onClick={() =>
-      {
-        handleAddNewQuest(selectedQuestIndex + 1);
-        setQuestListContextMenu(null);
-      }}>
-        <Add sx={{ mr: 1 }}/>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-      <Divider/>
-      <MenuItem onClick={() =>
-      {
-        handleCloneQuest(selectedQuestIndex);
-        setQuestListContextMenu(null);
-      }}>
-        <ContentCopy sx={{ mr: 1 }}/>
-        <Typography>Clone above</Typography>
-      </MenuItem>
-      <MenuItem onClick={() =>
-      {
-        handleCloneQuest(selectedQuestIndex + 1);
-        setQuestListContextMenu(null);
-      }}>
-        <ContentCopy sx={{ mr: 1 }}/>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-      <Divider/>
-      <MenuItem onClick={() =>
-      {
-        handleDeleteQuest(selectedQuestIndex);
-        setQuestListContextMenu(null);
-      }}>
-        <DeleteOutline sx={{ mr: 1 }}/>
-        <Typography>Remove selected</Typography>
-      </MenuItem>
-    </Menu>
   </>;
 };
 

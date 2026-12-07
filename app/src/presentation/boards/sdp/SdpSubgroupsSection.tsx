@@ -1,23 +1,24 @@
+import { useRef } from "react";
 import {
   Box,
   Button,
   Grid,
-  IconButton,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import {
-  Add,
-  ArrowDownward,
-  ArrowUpward,
-  ContentCopy,
-  DeleteOutline,
-} from "@mui/icons-material";
 
 import KeyTextField from '../../../components/core/KeyTextField.tsx';
+import { BoardNotice } from "@presentation/components/board/BoardNotice.tsx";
 import { BoardSectionCard } from "@presentation/components/board/BoardSectionCard.tsx";
+import { RowToolsBar, SELF_DRAWN_ROWS_STYLE } from "@presentation/components/board/RowToolsBar.tsx";
+import { RowToolsMenu } from "@presentation/components/board/RowToolsMenu.tsx";
+import { dragRowSx, RowGrip } from "@presentation/components/board/RowGrip.tsx";
 import { IconIndexField } from "@presentation/components/icons/IconIndexField.tsx";
+import { useBoardNotice } from "@presentation/hooks/useBoardNotice.ts";
+import { useListRows } from "@presentation/hooks/useListRows.ts";
+import { useRowDrag } from "@presentation/hooks/useRowDrag.ts";
+import ConfigFilenames from "@core/enums/ConfigFilenames.ts";import { keyedByKey, RowIdentities } from "@services/rows/RowIdentity.ts";
 import { emptyMasteryProse } from "@services/sdp/sdpPanelShape";
 
 type Subgroup = Sdp.PanelSubgroup;
@@ -25,9 +26,27 @@ type Subgroup = Sdp.PanelSubgroup;
 type SdpSubgroupsSectionProps = {
   subgroups: Subgroup[];
   selectedIndex: number;
+
+  /**
+   * Shows a subgroup, or nothing at all for -1, which is what an emptied list gets.
+   */
   onSelectIndex: (index: number) => void;
+
+  /**
+   * Called with the full replacement list whenever a field of a subgroup changes.
+   */
   onChange: (updated: Subgroup[]) => void;
+
+  /**
+   * Rewrites the subgroups through an updater run against the list as it stands; the list tools write this way.
+   */
+  onEdit: (update: (current: Subgroup[]) => Subgroup[]) => void;
 };
+
+/**
+ * How the list tools know a subgroup: by its key, which panels name it by.
+ */
+const SUBGROUP_IDENTITY = keyedByKey<Subgroup>();
 
 const createBlankSubgroup = (index: number): Subgroup =>
 {
@@ -45,9 +64,39 @@ const SdpSubgroupsSection = ({
   selectedIndex,
   onSelectIndex,
   onChange,
+  onEdit,
 }: SdpSubgroupsSectionProps) =>
 {
-  const selectedSubgroup = subgroups.at(selectedIndex) ?? null;
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
+
+  // -1 is an emptied list, which shows nothing; reading it with at() would show the last subgroup instead.
+  const selectedSubgroup = selectedIndex < 0
+    ? null
+    : subgroups[ selectedIndex ] ?? null;
+
+  // add, clone, delete, move, copy and paste subgroups. a clone is named "(copy)" so it reads apart from its source.
+  const rowTools = useListRows<Subgroup, Subgroup>({
+    listId: `${ConfigFilenames.Sdps}#subgroups`,
+    listLabel: "SDP subgroups",
+    identity: SUBGROUP_IDENTITY,
+    rows: subgroups,
+    edit: onEdit,
+    toRow: (subgroup) => subgroup,
+    fromRow: (row) => row,
+    blankRow: () => createBlankSubgroup(subgroups.length),
+    selectedIndex,
+    onSelectIndex,
+    listWrapperRef,
+    notify,
+    addSeed: "newSubgroup",
+    prepareClone: (copy) => ({ ...copy, name: `${copy.name} (copy)` }),
+  });
+  const drag = useRowDrag({
+    rowTools,
+    rowCount: subgroups.length,
+    listElement: () => listWrapperRef.current,
+  });
 
   const applySubgroups = (updated: Subgroup[]) =>
   {
@@ -82,119 +131,46 @@ const SdpSubgroupsSection = ({
     });
   };
 
-  const handleAdd = () =>
-  {
-    const next = subgroups.concat(createBlankSubgroup(subgroups.length));
-    applySubgroups(next);
-    onSelectIndex(next.length - 1);
-  };
-
-  const handleClone = () =>
-  {
-    if (selectedSubgroup === null)
-    {
-      return;
-    }
-
-    const cloned = {
-      ...selectedSubgroup,
-      key: `${selectedSubgroup.key}_copy`,
-      name: `${selectedSubgroup.name} (copy)`,
-    };
-    const next = subgroups.toSpliced(selectedIndex + 1, 0, cloned);
-    applySubgroups(next);
-    onSelectIndex(selectedIndex + 1);
-  };
-
-  const handleDelete = () =>
-  {
-    if (selectedSubgroup === null)
-    {
-      return;
-    }
-
-    const next = subgroups.toSpliced(selectedIndex, 1);
-    applySubgroups(next);
-    onSelectIndex(Math.max(0, selectedIndex - 1));
-  };
-
-  const handleMove = (
-    fromIdx: number,
-    toIdx: number
-  ) =>
-  {
-    if (toIdx < 0 || toIdx >= subgroups.length)
-    {
-      return;
-    }
-
-    const next = [ ...subgroups ];
-    const [ moved ] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    applySubgroups(next);
-
-    if (selectedIndex === fromIdx)
-    {
-      onSelectIndex(toIdx);
-    }
-    else if (fromIdx < selectedIndex && toIdx >= selectedIndex)
-    {
-      onSelectIndex(selectedIndex - 1);
-    }
-    else if (fromIdx > selectedIndex && toIdx <= selectedIndex)
-    {
-      onSelectIndex(selectedIndex + 1);
-    }
-  };
-
   return (
     <Grid container columnSpacing={2}>
       <Grid size={4}>
-        <Stack spacing={1}>
-          <Button
-            fullWidth
-            startIcon={<Add/>}
-            variant={"outlined"}
-            onClick={handleAdd}
-          >
-            Add Subgroup
-          </Button>
-          {subgroups.map((subgroup, index) =>
-          {
-            const selected = index === selectedIndex;
-            return (
+        <div
+          ref={listWrapperRef}
+          tabIndex={0}
+          role={"listbox"}
+          onKeyDown={rowTools.onListKeyDown}
+          style={SELF_DRAWN_ROWS_STYLE}
+        >
+          <Stack spacing={1}>
+            {subgroups.map((subgroup, index) => (
               <Stack
                 key={`${subgroup.key}-${index}`}
+                data-row-index={index}
                 direction={"row"}
-                spacing={0.5}
                 alignItems={"center"}
+                sx={dragRowSx(drag, index, subgroups.length)}
               >
+                <RowGrip {...drag.gripProps(index)}/>
                 <Button
                   fullWidth
-                  variant={selected ? "contained" : "outlined"}
-                  onClick={() => onSelectIndex(index)}
-                  sx={{ justifyContent: "flex-start", flex: 1 }}
+                  variant={rowTools.isSelected(index) ? "contained" : "outlined"}
+                  onMouseDown={(event) =>
+                  {
+                    // keep keyboard focus on the list, so Del, the arrows and the copy keys keep working.
+                    event.preventDefault();
+                  }}
+                  onClick={(event) => rowTools.onRowClick(index, event)}
+                  onContextMenu={(event) => rowTools.onRowContextMenu(index, event)}
+                  sx={{ justifyContent: "flex-start" }}
                 >
                   [{subgroup.key}] {subgroup.name}
                 </Button>
-                <IconButton
-                  size={"small"}
-                  disabled={index === 0}
-                  onClick={() => handleMove(index, index - 1)}
-                >
-                  <ArrowUpward fontSize={"small"}/>
-                </IconButton>
-                <IconButton
-                  size={"small"}
-                  disabled={index === subgroups.length - 1}
-                  onClick={() => handleMove(index, index + 1)}
-                >
-                  <ArrowDownward fontSize={"small"}/>
-                </IconButton>
               </Stack>
-            );
-          })}
-        </Stack>
+            ))}
+          </Stack>
+        </div>
+        <RowToolsMenu {...rowTools.menu}/>
+        <RowToolsBar {...rowTools.bar}/>
       </Grid>
       <Grid size={8}>
         {selectedSubgroup === null
@@ -206,23 +182,12 @@ const SdpSubgroupsSection = ({
           : (
             <BoardSectionCard title={"Subgroup Identity"}>
               <Stack spacing={1.5}>
-                <Stack direction={"row"} spacing={1}>
-                  <Button
-                    startIcon={<ContentCopy/>}
-                    variant={"outlined"}
-                    onClick={handleClone}
-                  >
-                    Clone
-                  </Button>
-                  <IconButton color={"error"} onClick={handleDelete}>
-                    <DeleteOutline/>
-                  </IconButton>
-                </Stack>
                 <Grid container spacing={1.5}>
                   <Grid size={4}>
                     <KeyTextField
                       value={selectedSubgroup.key}
                       onChange={(value) => updateSelected({ key: value })}
+                      takenKeys={RowIdentities.otherKeys(SUBGROUP_IDENTITY, subgroups, selectedIndex)}
                     />
                   </Grid>
                   <Grid size={8}>
@@ -308,6 +273,7 @@ const SdpSubgroupsSection = ({
             </BoardSectionCard>
           )}
       </Grid>
+      <BoardNotice notice={notice} onClose={close}/>
     </Grid>
   );
 };

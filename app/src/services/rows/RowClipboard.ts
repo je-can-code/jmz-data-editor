@@ -1,4 +1,4 @@
-import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
+import { NUMBERED, type RowIdentity, RowIdentities } from '@services/rows/RowIdentity.ts';
 
 /**
  * The marker every copy carries, so a paste can tell rows copied out of a board apart from any other text that
@@ -15,13 +15,29 @@ type DatabaseRow = {
 };
 
 /**
- * Rows copied out of one table, in the shape they travel on the clipboard: the marker, the table they came from,
- * and the rows themselves exactly as the table writes them to disk.
+ * One copied row as it comes back off the clipboard: parsed JSON, an object of named fields. A database table's row
+ * carries the id that was its place in its table; a config list's row may carry none.
+ */
+type CopiedRow = {
+  [ field: string ]: unknown;
+  id?: number;
+};
+
+/**
+ * Rows copied out of one list, in the shape they travel on the clipboard: the marker, the list they came from, and
+ * the rows themselves exactly as the list writes them to disk. A database table names itself by its file name; a
+ * config list by its file name and the list inside it, such as `config.quest.json#quests`.
  */
 type CopiedRows = {
   format: typeof ROW_CLIPBOARD_FORMAT;
   table: string;
-  rows: DatabaseRow[];
+  rows: CopiedRow[];
+
+  /**
+   * What the list the rows came from is called ("Quests"), so a paste another list refuses can say so in words. A
+   * copy made before lists carried labels has none, and the table's file name stands in.
+   */
+  label?: string;
 };
 
 /**
@@ -39,7 +55,7 @@ type RowPasteWrite = {
   /**
    * The copied rows that fit, in the order they land.
    */
-  rows: DatabaseRow[];
+  rows: CopiedRow[];
 
   /**
    * How many copied rows fell past the end of the table and were left out.
@@ -55,34 +71,40 @@ type RowPasteWrite = {
 type RowPastePlan =
   | RowPasteWrite
   | { outcome: 'not-rows' }
-  | { outcome: 'other-table'; table: string }
+  | { outcome: 'other-table'; table: string; label?: string }
   | { outcome: 'no-target' };
 
 /**
- * Whole-row copy and paste for the database boards, the way RPG Maker MZ's own database does it.
+ * Whole-row copy and paste for the editor's lists, the way RPG Maker MZ's own database does it.
  *
- * A copy puts the selected rows on the system clipboard as JSON, marked with the table they came from, so a
+ * A copy puts the selected rows on the system clipboard as JSON, marked with the list they came from, so a
  * paste works between two editor windows as well as inside one. A paste lands the copied rows on consecutive
  * rows starting at the one selected. Each row written over takes the copied row's content and keeps its own id,
- * because a row's id is its place in its table and everything else in the project points at it. A paste never
- * grows a table: rows that would fall past its end are left out. And rows copied from one table are refused by
- * any other, because a skill pasted onto an item would be a row the item table cannot read.
+ * because a row's id is its place in its table and everything else in the project points at it; a row of a
+ * keyed list keeps its own key the same way (see {@link RowIdentity}). A paste never grows a list: rows that
+ * would fall past its end are left out. And rows copied from one list are refused by any other, because a skill
+ * pasted onto an item would be a row the item table cannot read.
  */
 class RowClipboard
 {
   /**
-   * Builds the clipboard text for rows copied out of a table.
-   * @param {DatabaseFilenames} table The table the rows were copied from.
-   * @param {TRow[]} rows The copied rows, exactly as the table writes them to disk.
+   * Builds the clipboard text for rows copied out of a list.
+   * @param {string} table The list the rows were copied from: a table's file name, or a config list's id.
+   * @param {TRow[]} rows The copied rows, exactly as the list writes them to disk.
+   * @param {string | undefined} label What the list is called, for another list's refusal to name; left out for a
+   * database table, whose file name says it.
    * @returns {string} The JSON text to put on the clipboard.
    */
-  static copy<TRow extends DatabaseRow>(table: DatabaseFilenames, rows: TRow[]): string
+  static copy<TRow extends object>(table: string, rows: TRow[], label?: string): string
   {
-    // mark the rows with the table they belong to, so a paste can refuse them anywhere else.
-    const copied: CopiedRows = {
+    // mark the rows with the list they belong to, so a paste can refuse them anywhere else.
+    const copied = {
       format: ROW_CLIPBOARD_FORMAT,
       table,
       rows,
+      ...(label === undefined
+        ? {}
+        : { label }),
     };
 
     // indent it, so rows pasted into a text editor by hand are still readable.
@@ -119,16 +141,16 @@ class RowClipboard
   }
 
   /**
-   * Decides what pasting clipboard text onto a table would write, without writing it. The rows land on
-   * consecutive rows starting at the one given, and any that would fall past the end of the table are left out
+   * Decides what pasting clipboard text onto a list would write, without writing it. The rows land on
+   * consecutive rows starting at the one given, and any that would fall past the end of the list are left out
    * rather than growing it.
    * @param {string} text The text on the clipboard.
-   * @param {DatabaseFilenames} table The table being pasted into.
-   * @param {number} rowCount How many rows that table holds.
+   * @param {string} table The list being pasted into: a table's file name, or a config list's id.
+   * @param {number} rowCount How many rows that list holds.
    * @param {number} startIndex The index of the row the paste starts at.
    * @returns {RowPastePlan} The paste to make, or why there is none.
    */
-  static plan(text: string, table: DatabaseFilenames, rowCount: number, startIndex: number): RowPastePlan
+  static plan(text: string, table: string, rowCount: number, startIndex: number): RowPastePlan
   {
     // refuse anything that is not copied rows, since there is nothing in it to paste.
     const copied = RowClipboard.read(text);
@@ -137,12 +159,15 @@ class RowClipboard
       return { outcome: 'not-rows' };
     }
 
-    // refuse rows from another table, which this one cannot read.
+    // refuse rows from another list, which this one cannot read, carrying the other list's name when the copy has one.
     if (copied.table !== table)
     {
       return {
         outcome: 'other-table',
         table: copied.table,
+        ...(typeof copied.label === 'string'
+          ? { label: copied.label }
+          : {}),
       };
     }
 
@@ -165,21 +190,23 @@ class RowClipboard
   }
 
   /**
-   * Writes a planned paste into a board's rows. Each row written over becomes the copied row with its own id
-   * kept; every other row is handed back exactly as it was. The list comes back the same length it went in, so
-   * a paste can never grow a table, even one that changed between planning the paste and writing it.
+   * Writes a planned paste into a board's rows. Each row written over becomes the copied row with its own id, or
+   * its own key, kept; every other row is handed back exactly as it was. The list comes back the same length it
+   * went in, so a paste can never grow a list, even one that changed between planning the paste and writing it.
    *
    * Call it from inside a React state updater, against the list React hands the updater, for the same reason
    * {@link patchAt} asks for it: an edit built from the list the board last drew can undo one made since.
    * @param {TModel[]} list The board's rows as they stand right now.
    * @param {RowPasteWrite} plan The paste to write, from {@link plan}.
-   * @param {(row: TRow) => TModel} fromRow Builds a board row out of a row as the table writes it to disk.
+   * @param {(row: TRow) => TModel} fromRow Builds a board row out of a row as the list writes it to disk.
+   * @param {RowIdentity<TRow>} identity How the list knows its rows; a database table's numbering when left out.
    * @returns {TModel[]} A new list holding the pasted rows, and every other row exactly as it was.
    */
-  static apply<TModel extends DatabaseRow, TRow extends DatabaseRow>(
+  static apply<TModel extends object, TRow extends object>(
     list: TModel[],
     plan: RowPasteWrite,
     fromRow: (row: TRow) => TModel,
+    identity: RowIdentity<TRow> = NUMBERED,
   ): TModel[]
   {
     return list.map((entry, index) =>
@@ -191,12 +218,9 @@ class RowClipboard
         return entry;
       }
 
-      // take the copied row's content, but keep this row's own id. treat it as this table's shape, since only
-      // this table's own rows are ever written under this table's marker.
-      const pasted = {
-        ...plan.rows[ offset ],
-        id: entry.id,
-      } as TRow;
+      // take the copied row's content, but keep this row's own id or key. treat it as this list's shape, since
+      // only this list's own rows are ever written under this list's marker.
+      const pasted = RowIdentities.keep(identity, entry, plan.rows[ offset ]);
 
       return fromRow(pasted);
     });
@@ -258,5 +282,5 @@ class RowClipboard
   }
 }
 
-export type { CopiedRows, DatabaseRow, RowPastePlan, RowPasteWrite };
+export type { CopiedRow, CopiedRows, DatabaseRow, RowPastePlan, RowPasteWrite };
 export { ROW_CLIPBOARD_FORMAT, RowClipboard };

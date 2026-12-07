@@ -1,26 +1,36 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
-  Button,
   Chip,
-  Divider,
   FormControl,
   InputLabel,
   ListItemText,
   MenuItem,
   OutlinedInput,
-  Paper,
   Select,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { Add, Delete } from "@mui/icons-material";
+import KeyTextField from "@components/core/KeyTextField.tsx";
 import EditorBoardSplitLayout from "@presentation/components/board/EditorBoardSplitLayout.tsx";
+import { BoardNotice } from "@presentation/components/board/BoardNotice.tsx";
 import { BoardSectionCard } from "@presentation/components/board/BoardSectionCard.tsx";
-import { useUrlSelection } from "@presentation/hooks/useUrlSelection.ts";
+import {
+  VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
+  VirtualizedSidebarList,
+  VirtualizedSidebarListRegion,
+} from "@presentation/components/board/VirtualizedSidebarList.tsx";
+import type { VirtualizedSidebarRow } from "@presentation/components/board/VirtualizedSidebarList.tsx";
+import { useBoardNotice } from "@presentation/hooks/useBoardNotice.ts";
+import { useListRows } from "@presentation/hooks/useListRows.ts";
 import { useJabs } from "@presentation/context/resources/jabs.context.tsx";
+import ConfigFilenames from "@core/enums/ConfigFilenames.ts";
 import type { JabsTeamDefinition } from "@core/domain/valueObjects/jabs-config.ts";
+import type { KeyedIdentity } from "@services/rows/RowIdentity.ts";
+import { RowKeys } from "@services/rows/RowKeys.ts";
 
 const normalizeTeams = (teams: JabsTeamDefinition[]) =>
 {
@@ -55,10 +65,34 @@ const displayTeamLabel = (team: JabsTeamDefinition) =>
 };
 
 /**
- * Teams editor sub-tab for the JABS config board. Renders the existing per-team sidebar + editor
- * surface (sidebar list of teams, detail form with id / key / name / opposes), unchanged from the
- * pre-migration board. All state lives in the {@link useJabs} composite config context, so saving
- * is owned by the outer {@code JabsConfigBoard} and persists the whole config root in one shot.
+ * How the list tools know a team: by its numeric id, which enemies and events name it by. A new team, or a clone,
+ * takes the highest id plus one, so no id is ever reused while the team holding it still exists.
+ */
+const TEAM_IDENTITY: KeyedIdentity<JabsTeamDefinition> = {
+  kind: "keyed",
+  keyOf: (team) => team.id,
+  withKey: (team, key) => ({ ...team, id: Number(key) }),
+  mintKey: (_seed, taken) => RowKeys.nextNumber(taken),
+};
+
+/**
+ * The content of a brand-new team, before the list tools give it its id: no key, no name, and no enemies.
+ * @returns {JabsTeamDefinition} The team.
+ */
+const createBlankTeam = (): JabsTeamDefinition =>
+{
+  return {
+    id: 0,
+    key: "",
+    name: "",
+    opposes: [],
+  };
+};
+
+/**
+ * Teams editor sub-tab for the JABS config board: the list of teams beside a detail form with id / key / name /
+ * opposes. All state lives in the {@link useJabs} composite config context, so saving is owned by the outer
+ * {@code JabsConfigBoard} and persists the whole config root in one shot.
  */
 const JabsTeamsTab = () =>
 {
@@ -66,6 +100,8 @@ const JabsTeamsTab = () =>
     jabsConfig,
     setConfig,
   } = useJabs();
+  const { notice, notify, close } = useBoardNotice();
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const teams = useMemo(() =>
   {
@@ -80,14 +116,6 @@ const JabsTeamsTab = () =>
   }, [ teams ]);
 
   const [ selectedTeamIndex, setSelectedTeamIndex ] = useState(0);
-
-  useUrlSelection<JabsTeamDefinition>(
-    "teamId",
-    teams,
-    team => team.id,
-    (index) => setSelectedTeamIndex(index),
-    (_) => undefined
-  );
 
   const selectedTeam = useMemo(() =>
   {
@@ -108,158 +136,95 @@ const JabsTeamsTab = () =>
     }
   }, [ teams, selectedTeamIndex ]);
 
+  /**
+   * Rewrites the teams through an updater run against the config as it stands, leaving every other block of the
+   * file exactly as loaded.
+   * @param {(current: JabsTeamDefinition[]) => JabsTeamDefinition[]} update Builds the new teams from the current ones.
+   */
+  const changeTeams = (update: (current: JabsTeamDefinition[]) => JabsTeamDefinition[]) =>
+  {
+    setConfig(prev =>
+    {
+      // spread the loaded config rather than naming its blocks: listing them by hand means this silently drops any
+      // block added to the file later. prev is only null if a write lands before the file has loaded.
+      const source = prev ?? jabsConfig!;
+
+      return {
+        ...source,
+        teams: update(normalizeTeams(source.teams ?? [])),
+      };
+    });
+  };
+
   const updateTeam = (next: JabsTeamDefinition) =>
   {
-    const nextTeams = teams.map((t, idx) => (idx === selectedTeamIndex ? next : t));
-    setConfig(prev =>
-    {
-      // prev is the canonical source of every other config key (juice block etc.); only the teams
-      // array is being swapped here.
-      if (prev === null)
-      {
-        // initial state guard — only reached if the user types into the form before the file load
-        // completes; treat as a fresh authoring session.
-        // spread the loaded config rather than naming its blocks: listing them by hand means this
-        // silently drops any block added to the file later.
-        return {
-          ...jabsConfig!,
-          teams: nextTeams,
-        };
-      }
-
-      return {
-        ...prev,
-        teams: nextTeams,
-      };
-    });
+    changeTeams(current => current.map((t, idx) => (idx === selectedTeamIndex ? next : t)));
   };
 
-  const addTeam = () =>
+  // add, clone, delete, move, copy and paste teams, with the selected team kept in the address bar.
+  const rowTools = useListRows<JabsTeamDefinition, JabsTeamDefinition>({
+    listId: `${ConfigFilenames.Jabs}#teams`,
+    listLabel: "JABS teams",
+    identity: TEAM_IDENTITY,
+    rows: teams,
+    edit: changeTeams,
+    toRow: (team) => team,
+    fromRow: (row) => row,
+    blankRow: createBlankTeam,
+    selectedIndex: selectedTeamIndex,
+    onSelectIndex: setSelectedTeamIndex,
+    listWrapperRef,
+    notify,
+    urlParam: "teamId",
+  });
+
+  // a team's key is optional and only for tooling, so it is checked against the other teams' keys, not their ids.
+  const otherTeamKeys = new Set(teams
+    .filter((_team, index) => index !== selectedTeamIndex)
+    .map(team => team.key ?? ""));
+
+  /**
+   * Resolves one sidebar row: the team's name or key with its id, and whom it opposes on hover.
+   * @param {number} index The row being drawn.
+   * @returns {VirtualizedSidebarRow} The row.
+   */
+  const getRow = (index: number): VirtualizedSidebarRow =>
   {
-    const nextId = teams.length === 0
-      ? 0
-      : Math.max(...teams.map(t => t.id)) + 1;
-
-    const nextTeam: JabsTeamDefinition = {
-      id: nextId,
-      key: "",
-      name: "",
-      opposes: [],
-    };
-
-    const nextTeams = [ ...teams, nextTeam ]
-      .sort((a, b) => a.id - b.id);
-
-    setConfig(prev =>
+    const team = teams[ index ];
+    if (team === undefined)
     {
-      if (prev === null)
-      {
-        // spread the loaded config rather than naming its blocks: listing them by hand means this
-        // silently drops any block added to the file later.
-        return {
-          ...jabsConfig!,
-          teams: nextTeams,
-        };
-      }
-
-      return {
-        ...prev,
-        teams: nextTeams,
-      };
-    });
-
-    setSelectedTeamIndex(nextTeams.findIndex(t => t.id === nextId));
-  };
-
-  const deleteSelectedTeam = () =>
-  {
-    if (!selectedTeam)
-    {
-      return;
+      return { type: "spacer" };
     }
 
-    const nextTeams = teams.filter(t => t.id !== selectedTeam.id);
-    setConfig(prev =>
-    {
-      if (prev === null)
-      {
-        // spread the loaded config rather than naming its blocks: listing them by hand means this
-        // silently drops any block added to the file later.
-        return {
-          ...jabsConfig!,
-          teams: nextTeams,
-        };
-      }
-
-      return {
-        ...prev,
-        teams: nextTeams,
-      };
-    });
-
-    setSelectedTeamIndex(0);
+    return {
+      type: "item",
+      label: displayTeamLabel(team),
+      title: team.opposes?.length
+        ? `opposes: ${team.opposes.join(", ")}`
+        : "opposes: (none)",
+    };
   };
 
   return (
     <EditorBoardSplitLayout
       sidebarColumnWidth={"360px"}
       sidebar={
-        <Stack spacing={1} sx={{ p: 1 }}>
-          <Stack direction={"row"} spacing={1}>
-            <Button
-              size={"small"}
-              variant={"contained"}
-              startIcon={<Add/>}
-              onClick={addTeam}
-            >
-              Add team
-            </Button>
-            <Button
-              size={"small"}
-              color={"error"}
-              variant={"outlined"}
-              startIcon={<Delete/>}
-              disabled={!selectedTeam}
-              onClick={deleteSelectedTeam}
-            >
-              Delete
-            </Button>
-          </Stack>
-
-          <Divider/>
-
-          <Stack spacing={0.5}>
-            {teams.map(t =>
-            {
-              const active = teams[ selectedTeamIndex ]?.id === t.id;
-              return (
-                <Paper
-                  key={t.id}
-                  variant={"outlined"}
-                  sx={{
-                    p: 1,
-                    cursor: "pointer",
-                    borderColor: active ? "primary.main" : undefined,
-                  }}
-                  onClick={() =>
-                  {
-                    const index = teams.findIndex(x => x.id === t.id);
-                    setSelectedTeamIndex(index);
-                  }}
-                >
-                  <Typography variant={"subtitle2"} sx={{ fontWeight: 700 }}>
-                    {displayTeamLabel(t)}
-                  </Typography>
-                  <Typography variant={"caption"} color={"text.secondary"}>
-                    {t.opposes?.length
-                      ? `opposes: ${t.opposes.join(", ")}`
-                      : "opposes: (none)"}
-                  </Typography>
-                </Paper>
-              );
-            })}
-          </Stack>
-        </Stack>
+        <VirtualizedSidebarListRegion>
+          <VirtualizedSidebarList
+            itemCount={teams.length}
+            itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+            listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+            labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+            selectedIndex={selectedTeamIndex}
+            getRow={getRow}
+            onSelectIndex={setSelectedTeamIndex}
+            listWrapperRef={listWrapperRef}
+            fillContainer
+            searchable
+            searchLabel={"Search teams"}
+            rowTools={rowTools}
+          />
+        </VirtualizedSidebarListRegion>
       }
     >
       <Box sx={{ p: 2, height: "100%", overflow: "auto" }}>
@@ -285,14 +250,13 @@ const JabsTeamsTab = () =>
                     helperText={"Team ids are referenced by enemies/events. Delete + re-add to renumber."}
                   />
 
-                  <TextField
-                    label={"Key"}
+                  <KeyTextField
                     value={selectedTeam.key ?? ""}
-                    onChange={e => updateTeam({
+                    onChange={value => updateTeam({
                       ...selectedTeam,
-                      key: e.target.value,
+                      key: value,
                     })}
-                    helperText={"Optional stable key for tooling (ex: ALLY, ENEMY, NEUTRAL)."}
+                    takenKeys={otherTeamKeys}
                   />
 
                   <TextField
@@ -361,6 +325,7 @@ const JabsTeamsTab = () =>
             )}
         </Stack>
       </Box>
+      <BoardNotice notice={notice} onClose={close}/>
     </EditorBoardSplitLayout>
   );
 };

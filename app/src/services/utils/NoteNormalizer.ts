@@ -78,31 +78,45 @@ class NoteNormalizer
     return NoteNormalizer.normalize(joined);
   }
 
-  static replaceOrAppendInline(
-    base: string,
+  /**
+   * Sets the one line a single-valued tag lives on. The first line matching the regex becomes the line given, right
+   * where it was, so changing a tag's value never moves it; any further matching lines go, so the tag is never said
+   * twice; and with no match at all, the line is added at the end. Given null, every matching line goes.
+   * @param {string} input The note.
+   * @param {RegExp} regex Matches a line carrying the tag, whatever its value.
+   * @param {string | null} line The tag's new line, or null to remove the tag.
+   * @returns {string} The note, normalized.
+   */
+  static setSingleLine(
+    input: string,
     regex: RegExp,
-    newTag: string
+    line: string | null
   ): string
   {
-    const lf = NoteNormalizer.normalize(base);
-    const lines = lf.split('\n');
-
-    let replaced = false;
-    const out = lines.map(line =>
+    const out: string[] = [];
+    let placed = false;
+    for (const each of NoteNormalizer.normalize(input).split('\n'))
     {
+      // keep every line that does not carry the tag.
       regex.lastIndex = 0;
-      if (!replaced && regex.test(line))
+      if (regex.test(each) === false)
       {
-        replaced = true;
-        return newTag;
+        out.push(each);
+        continue;
       }
 
-      return line;
-    });
+      // the first line carrying it takes the new line, in its place; any others are dropped.
+      if (line !== null && placed === false)
+      {
+        out.push(line);
+        placed = true;
+      }
+    }
 
-    if (!replaced)
+    // a tag nowhere in the note goes on the end.
+    if (line !== null && placed === false)
     {
-      out.push(newTag);
+      out.push(line);
     }
 
     return NoteNormalizer.normalize(out.join('\n'));

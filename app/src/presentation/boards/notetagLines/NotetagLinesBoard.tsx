@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { Add, DeleteOutline } from '@mui/icons-material';
+import { Stack, TextField, Typography } from '@mui/material';
 import EditorBoardSplitLayout from '@presentation/components/board/EditorBoardSplitLayout.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
 import {
   VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
@@ -14,9 +14,17 @@ import type { VirtualizedSidebarRow } from '@presentation/components/board/Virtu
 import KeyTextField from '@components/core/KeyTextField.tsx';
 import { useBoardActions } from '@presentation/context/board-actions.context.tsx';
 import { useNotetagLinesConfig } from '@presentation/context/resources/notetag-lines.context.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
-import { createNotetagLine } from '@core/domain/valueObjects/notetag-lines-config.ts';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { createNotetagLine, NEW_LINE_KEY } from '@core/domain/valueObjects/notetag-lines-config.ts';
 import type { NotetagLineTemplate } from '@core/domain/valueObjects/notetag-lines-config.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+
+/**
+ * How the list tools know a line: by its key.
+ */
+const LINE_IDENTITY = keyedByKey<NotetagLineTemplate>();
 
 /**
  * Editor board for `config.notetag-lines.json` — the sentence each effect reads as, wherever the game lists what a
@@ -39,19 +47,30 @@ const NotetagLinesBoard = () =>
   const [ isSaving, setIsSaving ] = useState(false);
   const [ selectedIndex, setSelectedIndex ] = useState(0);
   const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
 
   const lines = useMemo(() =>
   {
     return notetagLinesConfig ?? [];
   }, [ notetagLinesConfig ]);
 
-  // keeps the selected line in the address bar, so a reload or a shared link lands back on it.
-  useUrlSelection<NotetagLineTemplate>(
-    'lineKey',
-    lines,
-    line => line.key,
-    index => setSelectedIndex(index),
-    () => undefined);
+  // add, clone, delete, move, copy and paste lines, with the selected line kept in the address bar.
+  const rowTools = useListRows<NotetagLineTemplate, NotetagLineTemplate>({
+    listId: `${ConfigFilenames.NotetagLines}#lines`,
+    listLabel: 'Tag lines',
+    identity: LINE_IDENTITY,
+    rows: lines,
+    edit: (update) => setConfig(prev => update(prev ?? lines)),
+    toRow: (line) => line,
+    fromRow: (row) => row,
+    blankRow: createNotetagLine,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: NEW_LINE_KEY,
+    urlParam: 'lineKey',
+  });
 
   const selectedLine = useMemo(() =>
   {
@@ -77,31 +96,6 @@ const NotetagLinesBoard = () =>
         ? { ...line, ...partial }
         : line));
     });
-  };
-
-  /**
-   * Adds an empty line under a key nothing else uses, and selects it.
-   */
-  const handleAdd = () =>
-  {
-    const added = createNotetagLine(lines);
-
-    setConfig(prev => [ ...(prev ?? lines), added ]);
-    setSelectedIndex(lines.length);
-  };
-
-  /**
-   * Removes the selected line, and selects the one before it.
-   */
-  const handleDelete = () =>
-  {
-    if (selectedLine === null)
-    {
-      return;
-    }
-
-    setConfig(prev => (prev ?? lines).toSpliced(selectedIndex, 1));
-    setSelectedIndex(Math.max(0, selectedIndex - 1));
   };
 
   const handleSave = async () =>
@@ -175,28 +169,12 @@ const NotetagLinesBoard = () =>
             fillContainer
             searchable
             searchLabel={'Search lines'}
+            rowTools={rowTools}
           />
         </VirtualizedSidebarListRegion>
       }
     >
       <Stack spacing={2} sx={{ p: 2, maxWidth: 900, overflow: 'auto' }}>
-        <Stack direction={'row'} spacing={1}>
-          <Button
-            startIcon={<Add/>}
-            variant={'outlined'}
-            onClick={handleAdd}
-          >
-            Add Line
-          </Button>
-          {selectedLine === null
-            ? null
-            : (
-              <IconButton color={'error'} onClick={handleDelete}>
-                <DeleteOutline/>
-              </IconButton>
-            )}
-        </Stack>
-
         {selectedLine === null
           ? null
           : (
@@ -205,6 +183,7 @@ const NotetagLinesBoard = () =>
                 <KeyTextField
                   value={selectedLine.key}
                   onChange={value => patchSelectedLine({ key: value })}
+                  takenKeys={RowIdentities.otherKeys(LINE_IDENTITY, lines, selectedIndex)}
                 />
                 <TextField
                   label={'Words'}
@@ -224,6 +203,7 @@ const NotetagLinesBoard = () =>
             </BoardSectionCard>
           )}
       </Stack>
+      <BoardNotice notice={notice} onClose={close}/>
     </EditorBoardSplitLayout>
   );
 };

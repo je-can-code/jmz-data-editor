@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { Stack, TextField } from '@mui/material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import EditorBoardSplitLayout from '@presentation/components/board/EditorBoardSplitLayout.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
 import {
   VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
@@ -12,9 +14,18 @@ import {
 import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import { useBoardActions } from '@presentation/context/board-actions.context.tsx';
 import { useDifficultyConfig } from '@presentation/context/resources/difficulty.context.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import DifficultyStatesSection from '@boards/difficulty/DifficultyStatesSection.tsx';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { hydrateLayer } from '@core/domain/valueObjects/difficulty-config.ts';
 import type { DifficultyLayer } from '@core/domain/valueObjects/difficulty-config.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+
+/**
+ * How the list tools know a layer: by its key.
+ */
+const LAYER_IDENTITY = keyedByKey<DifficultyLayer>();
 
 /**
  * Editor board for `config.difficulty.json` — the layers a player stacks to reshape a playthrough.
@@ -38,19 +49,31 @@ const DifficultyBoard = () =>
   const [ isSaving, setIsSaving ] = useState(false);
   const [ selectedIndex, setSelectedIndex ] = useState(0);
   const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
 
   const layers = useMemo(() =>
   {
     return difficultyConfig ?? [];
   }, [ difficultyConfig ]);
 
-  // keeps the selected layer in the address bar, so a reload or a shared link lands back on it.
-  useUrlSelection<DifficultyLayer>(
-    'layerKey',
-    layers,
-    layer => layer.key,
-    index => setSelectedIndex(index),
-    () => undefined);
+  // add, clone, delete, move, copy and paste layers, with the selected layer kept in the address bar. a new layer
+  // starts from the file's defaults: free, not enabled, locked and shown.
+  const rowTools = useListRows<DifficultyLayer, DifficultyLayer>({
+    listId: `${ConfigFilenames.Difficulty}#layers`,
+    listLabel: 'Difficulty layers',
+    identity: LAYER_IDENTITY,
+    rows: layers,
+    edit: (update) => setConfig(prev => update(prev ?? layers)),
+    toRow: (layer) => layer,
+    fromRow: (row) => row,
+    blankRow: () => hydrateLayer({}, 0),
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: 'newLayer',
+    urlParam: 'layerKey',
+  });
 
   const selectedLayer = useMemo(() =>
   {
@@ -171,6 +194,7 @@ const DifficultyBoard = () =>
             fillContainer
             searchable
             searchLabel={'Search layers'}
+            rowTools={rowTools}
           />
         </VirtualizedSidebarListRegion>
       }
@@ -180,13 +204,20 @@ const DifficultyBoard = () =>
         : (
           <Stack spacing={2} sx={{ p: 2, maxWidth: 900, overflow: 'auto' }}>
             <BoardSectionCard title={'Identity'} subtitle={'What the player sees in the difficulty menu'}>
-              <TextField
-                label={'Name'}
-                size={'small'}
-                fullWidth
-                value={selectedLayer.name}
-                onChange={event => patchSelectedLayer({ name: event.target.value })}
-              />
+              <Stack spacing={1.5}>
+                <KeyTextField
+                  value={selectedLayer.key}
+                  onChange={value => patchSelectedLayer({ key: value })}
+                  takenKeys={RowIdentities.otherKeys(LAYER_IDENTITY, layers, selectedIndex)}
+                />
+                <TextField
+                  label={'Name'}
+                  size={'small'}
+                  fullWidth
+                  value={selectedLayer.name}
+                  onChange={event => patchSelectedLayer({ name: event.target.value })}
+                />
+              </Stack>
             </BoardSectionCard>
 
             <DifficultyStatesSection
@@ -195,6 +226,7 @@ const DifficultyBoard = () =>
             />
           </Stack>
         )}
+      <BoardNotice notice={notice} onClose={close}/>
     </EditorBoardSplitLayout>
   );
 };

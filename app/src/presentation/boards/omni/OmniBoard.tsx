@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, FormControlLabel, IconButton, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material';
-import { Add, ArrowDownward, ArrowUpward, DeleteOutline } from '@mui/icons-material';
+import { FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import EditorBoardSplitLayout from '@presentation/components/board/EditorBoardSplitLayout.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
 import {
   VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
@@ -15,9 +15,17 @@ import KeyTextField from '@components/core/KeyTextField.tsx';
 import { IconIndexField } from '@presentation/components/icons/IconIndexField.tsx';
 import { useBoardActions } from '@presentation/context/board-actions.context.tsx';
 import { useOmniConfig } from '@presentation/context/resources/omni.context.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
-import { createMonsterType, moveMonsterType } from '@core/domain/valueObjects/omni-config.ts';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { createMonsterType, NEW_MONSTER_TYPE_KEY } from '@core/domain/valueObjects/omni-config.ts';
 import type { MonsterTypeDefinition } from '@core/domain/valueObjects/omni-config.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+
+/**
+ * How the list tools know a page: by its key.
+ */
+const PAGE_IDENTITY = keyedByKey<MonsterTypeDefinition>();
 
 /**
  * Editor board for `config.omni.json`, the Omnipedia's settings: the pages the Monsterpedia flips between.
@@ -40,19 +48,12 @@ const OmniBoard = () =>
   const [ isSaving, setIsSaving ] = useState(false);
   const [ selectedIndex, setSelectedIndex ] = useState(0);
   const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
 
   const monsterTypes = useMemo(() =>
   {
     return omniConfig?.monsterTypes ?? [];
   }, [ omniConfig ]);
-
-  // keeps the selected page in the address bar, so a reload or a shared link lands back on it.
-  useUrlSelection<MonsterTypeDefinition>(
-    'pageKey',
-    monsterTypes,
-    monsterType => monsterType.key,
-    index => setSelectedIndex(index),
-    () => undefined);
 
   const selectedType = useMemo(() =>
   {
@@ -89,47 +90,24 @@ const OmniBoard = () =>
       : monsterType)));
   };
 
-  /**
-   * Adds an empty page under a key nothing else uses, at the end of the order, and selects it.
-   */
-  const handleAdd = () =>
-  {
-    const added = createMonsterType(monsterTypes);
-
-    changeMonsterTypes(current => [ ...current, added ]);
-    setSelectedIndex(monsterTypes.length);
-  };
-
-  /**
-   * Removes the selected page, and selects the one before it.
-   */
-  const handleDelete = () =>
-  {
-    if (selectedType === null)
-    {
-      return;
-    }
-
-    changeMonsterTypes(current => current.toSpliced(selectedIndex, 1));
-    setSelectedIndex(Math.max(0, selectedIndex - 1));
-  };
-
-  /**
-   * Moves the selected page a step through the order, and keeps it selected where it lands.
-   * @param {number} step -1 to move it earlier, 1 to move it later.
-   */
-  const handleMove = (step: number) =>
-  {
-    const destination = selectedIndex + step;
-
-    if (destination < 0 || destination >= monsterTypes.length)
-    {
-      return;
-    }
-
-    changeMonsterTypes(current => moveMonsterType(current, selectedIndex, step));
-    setSelectedIndex(destination);
-  };
+  // add, clone, delete, move, copy and paste pages, with the selected page kept in the address bar. the order is the
+  // order the game flips through them, so moving a page is an edit like any other.
+  const rowTools = useListRows<MonsterTypeDefinition, MonsterTypeDefinition>({
+    listId: `${ConfigFilenames.Omni}#monsterTypes`,
+    listLabel: 'Monsterpedia pages',
+    identity: PAGE_IDENTITY,
+    rows: monsterTypes,
+    edit: changeMonsterTypes,
+    toRow: (monsterType) => monsterType,
+    fromRow: (row) => row,
+    blankRow: createMonsterType,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: NEW_MONSTER_TYPE_KEY,
+    urlParam: 'pageKey',
+  });
 
   const handleSave = async () =>
   {
@@ -202,44 +180,12 @@ const OmniBoard = () =>
             fillContainer
             searchable
             searchLabel={'Search pages'}
+            rowTools={rowTools}
           />
         </VirtualizedSidebarListRegion>
       }
     >
       <Stack spacing={2} sx={{ p: 2, maxWidth: 900, overflow: 'auto' }}>
-        <Stack direction={'row'} spacing={1}>
-          <Button
-            startIcon={<Add/>}
-            variant={'outlined'}
-            onClick={handleAdd}
-          >
-            Add Page
-          </Button>
-          {selectedType === null
-            ? null
-            : (
-              <>
-                <Tooltip title={'Move earlier'}>
-                  <span>
-                    <IconButton disabled={selectedIndex === 0} onClick={() => handleMove(-1)}>
-                      <ArrowUpward/>
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title={'Move later'}>
-                  <span>
-                    <IconButton disabled={selectedIndex === monsterTypes.length - 1} onClick={() => handleMove(1)}>
-                      <ArrowDownward/>
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <IconButton color={'error'} onClick={handleDelete}>
-                  <DeleteOutline/>
-                </IconButton>
-              </>
-            )}
-        </Stack>
-
         {selectedType === null
           ? null
           : (
@@ -248,6 +194,7 @@ const OmniBoard = () =>
                 <KeyTextField
                   value={selectedType.key}
                   onChange={value => patchSelectedType({ key: value })}
+                  takenKeys={RowIdentities.otherKeys(PAGE_IDENTITY, monsterTypes, selectedIndex)}
                 />
                 <TextField
                   label={'Name'}
@@ -281,6 +228,7 @@ const OmniBoard = () =>
             </BoardSectionCard>
           )}
       </Stack>
+      <BoardNotice notice={notice} onClose={close}/>
     </EditorBoardSplitLayout>
   );
 };

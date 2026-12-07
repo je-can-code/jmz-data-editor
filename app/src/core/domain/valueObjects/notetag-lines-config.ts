@@ -5,7 +5,7 @@
  * are the author's and the numbers are the game's: the game fills in every token when it draws the line, so a
  * rebalance never leaves a sentence quoting a number that is no longer true. The board therefore edits nothing but
  * a key and its words, and the decisions worth testing are the ones that change the file: what a hand-edited entry
- * becomes when it is read, and which key a brand-new line is given.
+ * becomes when it is read, and what a brand-new line starts as.
  */
 
 /**
@@ -59,26 +59,14 @@ const hydrateNotetagLinesConfig = (source: unknown): NotetagLinesConfigRoot =>
 };
 
 /**
- * A new, empty line whose key no existing line uses, so adding one can never shadow a sentence already written.
- * @param {NotetagLinesConfigRoot} lines The lines already in the file.
+ * The content of a new, empty line. It carries the seed key, which the list tools replace with one no other line
+ * uses, so adding a line can never shadow a sentence already written.
  * @returns {NotetagLineTemplate} The new line.
  */
-const createNotetagLine = (lines: NotetagLinesConfigRoot): NotetagLineTemplate =>
+const createNotetagLine = (): NotetagLineTemplate =>
 {
-  // every key already taken.
-  const taken = new Set(lines.map(line => line.key));
-
-  // the plain key when it is free, or else the first numbered one that is.
-  let key = NEW_LINE_KEY;
-  let suffix = 2;
-  while (taken.has(key))
-  {
-    key = `${NEW_LINE_KEY}${String(suffix)}`;
-    suffix += 1;
-  }
-
   return {
-    key,
+    key: NEW_LINE_KEY,
     template: '',
   };
 };

@@ -11,9 +11,7 @@ import {
   Tab,
   Tabs,
   TextField,
-} from '@mui/material';
-import { FixedSizeList } from 'react-window';
-import { Inventory2 } from '@mui/icons-material';
+} from '@mui/material';import { Inventory2 } from '@mui/icons-material';
 import { MuiSnackbarSeverity, MuiSnackbarVariant } from '@core/enums/MuiSnackbar.ts';
 import NumberInputWithLabel from '../../../components/core/NumberInputWithLabel.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
@@ -49,8 +47,9 @@ import { IngredientTypeChips } from '@presentation/components/crafting/Ingredien
 import { FoodTypeSelect } from '@presentation/components/crafting/FoodTypeSelect.tsx';
 import { useCrafting } from '@presentation/context/resources/crafting.context.tsx';
 import { useJabs } from '@presentation/context/resources/jabs.context.tsx';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_ITEM_ROW } from '@services/rows/RowClear.ts';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import RPG_UsableEffect = Rmmz.Data.RPG_UsableEffect;
 
@@ -98,7 +97,6 @@ function ItemsBoard()
     variant: MuiSnackbarVariant;
   }>({ open: false, message: '', severity: MuiSnackbarSeverity.Success, variant: MuiSnackbarVariant.Filled });
 
-  const listRef = useRef<FixedSizeList>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
 
   const selectedItem = items[ selectedIndex ] ?? null;
@@ -188,24 +186,24 @@ function ItemsBoard()
   const canReload = !loading && !isSaving && !!rmmzDataPath;
   const canSave = canReload && hasUnsavedEdits;
 
-  // copy and paste whole items like any other edit, saved the normal way.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.Items,
+  // add, clone, delete, copy and paste whole items like any other edit, saved the normal way.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.Items,
+    identity: NUMBERED,
+    rows: items,
+    edit: setData,
+    toRow: (item) => item.toRmmz(),
+    fromRow: (row) => new RPG_ItemDomainModel(row),
+    blankRow: () => BLANK_ITEM_ROW,
     selectedIndex,
     onSelectIndex: setSelectedIndex,
     listWrapperRef,
-    getRows: () => items,
-    toRow: (item) => item.toRmmz(),
-    fromRow: (row) => new RPG_ItemDomainModel(row),
-    blankRow: BLANK_ITEM_ROW,
-    applyPaste: setData,
     notify: (message, severity) => setSnackbar({ open: true, message, severity, variant: MuiSnackbarVariant.Filled }),
+    urlParam: 'itemId',
   });
 
   const sidebar = (
-    <VirtualizedSidebarList
-      ref={listRef}
-      itemCount={items.length}
+    <VirtualizedSidebarList      itemCount={items.length}
       itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
       listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
       labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
@@ -216,7 +214,7 @@ function ItemsBoard()
       fillContainer
       searchable
       searchLabel={'Search items'}
-      rowClipboard={rowClipboard}
+      rowTools={rowTools}
     />
   );
 

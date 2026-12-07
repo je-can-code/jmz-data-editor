@@ -1,5 +1,8 @@
 import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
-import { createCompositeConfigContext } from '@presentation/context/resources/factories/composite-config.factory.tsx';
+import {
+  createCompositeConfigContext,
+  listEditor,
+} from '@presentation/context/resources/factories/composite-config.factory.tsx';
 
 /**
  * Provide the base context for Proficiency configuration.
@@ -117,6 +120,11 @@ export function useProficiency()
     setKnowledgeTags,
     setSkillTypeMapping,
     setKnowledgeExchanges,
+
+    // updater-form writers, which the list tools write through
+    editConditionals: listEditor(setConfig, 'conditionals'),
+    editKnowledgeTags: listEditor(setConfig, 'knowledgeTags'),
+    editKnowledgeExchanges: listEditor(setConfig, 'knowledgeExchanges'),
 
     // base controls
     save,

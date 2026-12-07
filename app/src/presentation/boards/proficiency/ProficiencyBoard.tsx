@@ -1,4 +1,4 @@
-import React, { MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Accordion,
@@ -8,16 +8,12 @@ import {
   Autocomplete,
   Box,
   Button,
-  Divider,
   IconButton,
-  InputAdornment,
   List,
   ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Menu,
-  MenuItem,
   Snackbar,
   Stack,
   Switch,
@@ -34,7 +30,6 @@ import {
   ContentCopy,
   DeleteOutline,
   ExpandMore,
-  Key,
   OpenInNew,
   Person,
   PlaylistRemove,
@@ -60,6 +55,12 @@ import {
 import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
 import { IconSetSprite } from '@presentation/components/icons/IconSetSprite.tsx';
+import KeyTextField from '@components/core/KeyTextField.tsx';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import { useRowRevisionEffect } from '@presentation/hooks/useRowRevisionEffect.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+import { RowSelector } from '@services/rows/RowSelector.ts';
 import Conditional = Proficiency.Conditional;
 import Configuration = Proficiency.Configuration;
 import KnowledgeExchange = Proficiency.KnowledgeExchange;
@@ -70,6 +71,27 @@ const proficiencyBoardListColumnWidth = virtualizedSidebarColumnWidth(
   VIRTUALIZED_SIDEBAR_DEFAULT_ICON_ROW_PX,
   VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
 );
+
+/**
+ * How the list tools know a conditional: by its key.
+ */
+const CONDITIONAL_IDENTITY = keyedByKey<Conditional>();
+
+/**
+ * The content of a brand-new conditional, before the list tools give it its key: one requirement to start from, no
+ * rewards, and open to every actor.
+ * @returns {Conditional} The conditional.
+ */
+const buildNewConditional = (): Conditional =>
+{
+  return {
+    key: 'newConditional',
+    requirements: [ { skillId: 1, proficiency: 10, secondarySkillIds: [] } as Requirement ],
+    skillRewards: [],
+    actorIds: [],
+    jsRewards: '',
+  } as Conditional;
+};
 
 const ProficiencyBoard = () =>
 {
@@ -82,6 +104,9 @@ const ProficiencyBoard = () =>
     setSkillTypeMapping,
     knowledgeExchanges,
     setKnowledgeExchanges,
+    editConditionals,
+    editKnowledgeTags,
+    editKnowledgeExchanges,
     save,
     reload,
     loading: proficiencyLoading,
@@ -93,15 +118,10 @@ const ProficiencyBoard = () =>
   const navigate = useNavigate();
 
   //region state
-  const listRef = useRef<any>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
 
   const [ selectedConditional, setSelectedConditional ] = useState<Conditional | null>(null);
   const [ selectedConditionalIndex, setSelectedConditionalIndex ] = useState<number>(0);
-  const [ conditionalsContextMenu, setConditionalsContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
 
   const [ currentRequirements, setCurrentRequirements ] = useState<Requirement[]>([]);
   const [ expandedRequirementIdx, setExpandedRequirementIdx ] = useState<number | null>(null);
@@ -147,15 +167,6 @@ const ProficiencyBoard = () =>
   {
     setKnowledgeExchanges(updated);
   };
-
-  useEffect(() =>
-  {
-    if (selectedConditional !== null) return;
-    const first = conditionals.at(0) ?? null;
-    if (first === null) return;
-    setSelectedConditionalIndex(0);
-    syncSelectionWithConditional(first);
-  }, [ conditionals, selectedConditional ]);
 
   const syncSelectionWithConditional = (conditional: Conditional | null) =>
   {
@@ -263,7 +274,11 @@ const ProficiencyBoard = () =>
   const handleConditionalListItemOnClickEvent = (_: any, index: number) =>
   {
     setSelectedConditionalIndex(index);
-    syncSelectionWithConditional(conditionals.at(index) ?? null);
+
+    // -1 is an emptied list, which shows nothing; reading it with at() would show the last row instead.
+    syncSelectionWithConditional(index < 0
+      ? null
+      : conditionals[ index ] ?? null);
   };
 
   const handleSnackClose = (_: any, reason?: string) =>
@@ -272,51 +287,40 @@ const ProficiencyBoard = () =>
     setSnackOpen(false);
   };
 
-  const handleConditionalContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-    setConditionalsContextMenu(prev =>
-      prev === null
-        ? { mouseX: event.clientX + 2, mouseY: event.clientY - 6 }
-        : null
-    );
-  };
+  // add, clone, delete, move, copy and paste conditionals, with the selected conditional kept in the address bar.
+  const conditionalTools = useListRows<Conditional, Conditional>({
+    listId: `${ConfigFilenames.Proficiency}#conditionals`,
+    listLabel: 'Proficiency conditionals',
+    identity: CONDITIONAL_IDENTITY,
+    rows: conditionals,
+    edit: editConditionals,
+    toRow: (conditional) => conditional,
+    fromRow: (row) => row,
+    blankRow: buildNewConditional,
+    selectedIndex: selectedConditionalIndex,
+    onSelectIndex: (index) => handleConditionalListItemOnClickEvent(null, index),
+    listWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newConditional',
+    urlParam: 'conditionalKey',
+  });
 
-  const handleConditionalContextMenuClose = () => setConditionalsContextMenu(null);
+  // a clear, paste or structural edit replaced conditionals under the selection, so show it as it now stands.
+  useRowRevisionEffect(conditionalTools.rowRevision,
+    () => handleConditionalListItemOnClickEvent(null, selectedConditionalIndex));
 
-  const handleAddNewConditional = (index: number) =>
-  {
-    const newConditional = {
-      key:          'NEW-CONDITIONAL-0',
-      requirements: [ { skillId: 1, proficiency: 10, secondarySkillIds: [] } as Requirement ],
-      skillRewards: [],
-      actorIds:     [],
-      jsRewards:    '',
-    } as Conditional;
-    applyConditionals(conditionals.toSpliced(index, 0, newConditional));
-    handleSnack('Conditional added.', MuiSnackbarSeverity.Success);
-  };
+  const linkedConditionalIndex = conditionalTools.linkedIndex;
 
-  const handleCloneConditional = (index: number) =>
+  // with no conditional shown- on load, or after a reload cleared it- show the selected one, unless a link is about to
+  // pick another, which the list tools select instead.
+  useEffect(() =>
   {
-    if (!selectedConditional) return;
-    const cloned = {
-      key:          `${selectedConditional.key}-COPY`,
-      skillRewards: [ ...selectedConditional.skillRewards ],
-      requirements: selectedConditional.requirements.map(r => ({ ...r, secondarySkillIds: [ ...r.secondarySkillIds ] })),
-      actorIds:     [ ...selectedConditional.actorIds ],
-      jsRewards:    selectedConditional.jsRewards,
-    } as Conditional;
-    applyConditionals(conditionals.toSpliced(index, 0, cloned));
-    handleSnack('Conditional cloned.', MuiSnackbarSeverity.Success);
-  };
-
-  const handleDeleteConditional = (index: number) =>
-  {
-    if (!selectedConditional) return;
-    applyConditionals(conditionals.toSpliced(index, 1));
-    handleSnack('Conditional deleted.', MuiSnackbarSeverity.Success);
-  };
+    if (selectedConditional !== null) return;
+    const index = RowSelector.ownPick(conditionals.length, selectedConditionalIndex, linkedConditionalIndex);
+    if (index === -1) return;
+    setSelectedConditionalIndex(index);
+    syncSelectionWithConditional(conditionals[ index ]);
+  }, [ conditionals, selectedConditional, linkedConditionalIndex, selectedConditionalIndex ]);
 
   const handleAddNewRequirement = () =>
   {
@@ -443,9 +447,7 @@ const ProficiencyBoard = () =>
       <EditorBoardSplitLayout
         sidebarColumnWidth={proficiencyBoardListColumnWidth}
         sidebar={
-          <VirtualizedSidebarList
-            ref={listRef}
-            itemCount={conditionals.length}
+          <VirtualizedSidebarList            itemCount={conditionals.length}
             itemSize={30}
             fillContainer
             listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
@@ -453,8 +455,8 @@ const ProficiencyBoard = () =>
             selectedIndex={selectedConditionalIndex}
             getRow={getConditionalSidebarRow}
             onSelectIndex={(index) => handleConditionalListItemOnClickEvent(null, index)}
-            onContextMenu={handleConditionalContextMenu}
             listWrapperRef={listWrapperRef}
+            rowTools={conditionalTools}
           />
         }
       >
@@ -471,6 +473,7 @@ const ProficiencyBoard = () =>
             <KnowledgeTab
               tags={knowledgeTags}
               onTagsChange={applyKnowledgeTags}
+              onTagsEdit={editKnowledgeTags}
               mapping={skillTypeMapping}
               onMappingChange={applySkillTypeMapping}
             />
@@ -482,6 +485,7 @@ const ProficiencyBoard = () =>
             <KnowledgeExchangesTab
               exchanges={knowledgeExchanges}
               onChange={applyKnowledgeExchanges}
+              onEdit={editKnowledgeExchanges}
               tags={knowledgeTags}
             />
           </Box>
@@ -496,28 +500,15 @@ const ProficiencyBoard = () =>
               <Stack spacing={2}>
 
                 {/* Key */}
-                <TextField
-                  required
-                  variant={'outlined'}
-                  label={'Key'}
+                <KeyTextField
                   value={selectedConditional.key}
-                  onChange={e =>
+                  onChange={key =>
                   {
-                    const updated = { ...selectedConditional, key: e.target.value } as Conditional;
+                    const updated = { ...selectedConditional, key } as Conditional;
                     setSelectedConditional(updated);
                     applyConditionals(conditionals.with(selectedConditionalIndex, updated));
                   }}
-                  size={'small'}
-                  fullWidth
-                  slotProps={{
-                    input: {
-                      startAdornment: (
-                        <InputAdornment position={'start'}>
-                          <Key/>
-                        </InputAdornment>
-                      ),
-                    },
-                  }}
+                  takenKeys={RowIdentities.otherKeys(CONDITIONAL_IDENTITY, conditionals, selectedConditionalIndex)}
                 />
 
                 {/* Actors + Skill Rewards */}
@@ -827,59 +818,6 @@ const ProficiencyBoard = () =>
         {snackMessage}
       </Alert>
     </Snackbar>
-
-    {/* Conditionals context menu */}
-    <Menu
-      open={conditionalsContextMenu !== null}
-      onClose={handleConditionalContextMenuClose}
-      anchorReference={'anchorPosition'}
-      anchorPosition={conditionalsContextMenu !== null
-        ? { top: conditionalsContextMenu.mouseY, left: conditionalsContextMenu.mouseX }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddNewConditional(selectedConditionalIndex);
-        handleConditionalContextMenuClose();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-      <MenuItem onClick={() =>
-      {
-        handleAddNewConditional(selectedConditionalIndex + 1);
-        handleConditionalContextMenuClose();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-      <Divider/>
-      <MenuItem onClick={() =>
-      {
-        handleCloneConditional(selectedConditionalIndex);
-        handleConditionalContextMenuClose();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone above</Typography>
-      </MenuItem>
-      <MenuItem onClick={() =>
-      {
-        handleCloneConditional(selectedConditionalIndex + 1);
-        handleConditionalContextMenuClose();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-      <Divider/>
-      <MenuItem dense onClick={() =>
-      {
-        handleDeleteConditional(selectedConditionalIndex);
-        handleConditionalContextMenuClose();
-      }}>
-        <ListItemIcon><DeleteOutline/></ListItemIcon>
-        <Typography>Remove Selected</Typography>
-      </MenuItem>
-    </Menu>
   </>;
 };
 

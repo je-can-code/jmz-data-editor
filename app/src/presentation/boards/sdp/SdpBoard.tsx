@@ -1,4 +1,4 @@
-import { MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { resolveSdpEffectiveRankUpParts } from '../../../constants/sdpRarityCostDefaults';
 import { FixedSizeList } from 'react-window';
@@ -14,7 +14,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   FormControl,
   FormControlLabel,
   Grid,
@@ -22,10 +21,8 @@ import {
   InputLabel,
   List,
   ListItem,
-  ListItemIcon,
   ListItemText,
   ListSubheader,
-  Menu,
   MenuItem,
   Select,
   Snackbar,
@@ -36,7 +33,6 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -62,7 +58,6 @@ import {
   PlayCircleFilled,
   Psychology,
   Quiz,
-  Remove,
   ShowChart,
   SportsHandball,
   SportsKabaddi,
@@ -103,7 +98,12 @@ import {
   sdpParameterDisplayName,
 } from '@services/sdp/sdpParameterKeys.ts';
 import { parseRewardEffect, rawEffectSummary } from '@services/sdp/sdpRewardEffect.ts';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
+import { SDP_HEADER_SUFFIX, SDP_PANEL_IDENTITY } from '@services/sdp/sdpPanelIdentity.ts';
+import { RowIdentities } from '@services/rows/RowIdentity.ts';
+import { RowSelector } from '@services/rows/RowSelector.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import { useRowRevisionEffect } from '@presentation/hooks/useRowRevisionEffect.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
 import EditorBoardSplitLayout from '@presentation/components/board/EditorBoardSplitLayout.tsx';
 import {
   VirtualizedSidebarList,
@@ -209,6 +209,9 @@ const SdpBoard = () =>
     setSdps,
     setSubgroups,
     setFamilies,
+    editSdps,
+    editSubgroups,
+    editFamilies,
     loading,
     save,
     reload,
@@ -230,23 +233,15 @@ const SdpBoard = () =>
 
   const [ selectedPanel, setSelectedPanel ] = useState<Panel | null>(null);
   const [ selectedPanelIndex, setSelectedPanelIndex ] = useState<number>(0);
-  const [ panelListContextMenu, setPanelListContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
   const [ boardTab, setBoardTab ] = useState<BoardTab>('panels');
   const [ selectedSubgroupIndex, setSelectedSubgroupIndex ] = useState<number>(0);
   const [ selectedFamilyIndex, setSelectedFamilyIndex ] = useState<number>(0);
-
-
-  const [ searchTerm, setSearchTerm ] = useState<string>('');
 
   const [ manualAutoNameOff, setManualAutoNameOff ] = useState<Set<number>>(new Set());
 
   const [ rankupCostProjectionDialog, setRankupCostProjectionDialog ] = useState<boolean>(false);
 
   const [ cloneFromDialogOpen, setCloneFromDialogOpen ] = useState<boolean>(false);
-  const [ cloneFromInsertIndex, setCloneFromInsertIndex ] = useState<number | null>(null);
   const [ cloneFromSelectedPanel, setCloneFromSelectedPanel ] = useState<Panel | null>(null);
 
   const [ snackOpen, setSnackOpen ] = useState<boolean>(false);
@@ -256,19 +251,6 @@ const SdpBoard = () =>
   //endregion state
 
   //region setup
-  /**
-   * Initializes the board selection when data is loaded.
-   */
-  useEffect(() =>
-  {
-    const params = new URLSearchParams(window.location.search);
-    if (sdps.length > 0 && !selectedPanel && !params.get('sdpKey'))
-    {
-      const firstPanel = sdps.at(0)!;
-      syncSelectionWithPanel(firstPanel, 0);
-    }
-  }, [ sdps, selectedPanel ]);
-
   useEffect(() =>
   {
     if (sdps.length === 0 || selectedPanelIndex < 0)
@@ -302,21 +284,12 @@ const SdpBoard = () =>
   //region actions
   const handleSdpListItemOnClickEvent = (index: number) =>
   {
-    const panel = sdps.at(index) ?? null;
+    // -1 is an emptied list, which shows nothing; reading it with at() would show the last panel instead.
+    const panel = index < 0
+      ? null
+      : sdps[ index ] ?? null;
     syncSelectionWithPanel(panel, index);
-    if (panel)
-    {
-      updateUrl(panel);
-    }
   };
-
-  const { updateUrl } = useUrlSelection(
-    'sdpKey',
-    sdps,
-    (p) => p.key,
-    handleSdpListItemOnClickEvent,
-    (index) => scrollListToIndex(index, 'smart')
-  );
 
   const handleReloadButtonOnClickEvent = async () =>
   {
@@ -349,87 +322,78 @@ const SdpBoard = () =>
     setSnackOpen(true);
   };
 
-  const handlePanelListContextMenu = (event: MouseEvent) =>
+  /**
+   * Opens the dialog that copies any panel in below the selection.
+   */
+  const openCloneFromDialog = () =>
   {
-    event.preventDefault();
-
-    const newContextMenuState = panelListContextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setPanelListContextMenu(newContextMenuState);
-  };
-
-  const openCloneFromDialog = (insertIndex: number) =>
-  {
-    setCloneFromInsertIndex(insertIndex);
     setCloneFromSelectedPanel(null);
     setCloneFromDialogOpen(true);
   };
 
+  // add, clone, delete, move, copy and paste panels, with the selected panel kept in the address bar. a cloned
+  // section header stays a header, and "Clone from..." copies any panel in below the selection.
+  const panelTools = useListRows<Panel, Panel>({
+    listId: `${ConfigFilenames.Sdps}#sdps`,
+    listLabel: 'SDP panels',
+    identity: SDP_PANEL_IDENTITY,
+    rows: sdps,
+    edit: editSdps,
+    toRow: (panel) => panel,
+    fromRow: (row) => row,
+    blankRow: () => createBlankSdpPanel('newPanel', `New Panel # ${sdps.length}`),
+    selectedIndex: selectedPanelIndex,
+    onSelectIndex: handleSdpListItemOnClickEvent,
+    listWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newPanel',
+    urlParam: 'sdpKey',
+    extraMenuItems: [
+      {
+        label: 'Clone from...',
+        icon: <ContentCopy fontSize={'small'}/>,
+        onClick: openCloneFromDialog,
+      },
+    ],
+  });
+
+  // a clear, paste or structural edit replaced panels under the selection, so show the panel as it now stands.
+  useRowRevisionEffect(panelTools.rowRevision, () => handleSdpListItemOnClickEvent(selectedPanelIndex));
+
+  const linkedPanelIndex = panelTools.linkedIndex;
+
+  /**
+   * With no panel shown- on load, or after a reload- shows the selected one, unless a link is about to pick another.
+   */
+  useEffect(() =>
+  {
+    if (selectedPanel !== null)
+    {
+      return;
+    }
+
+    const index = RowSelector.ownPick(sdps.length, selectedPanelIndex, linkedPanelIndex);
+    if (index !== -1)
+    {
+      syncSelectionWithPanel(sdps[ index ], index);
+    }
+  }, [ sdps, selectedPanel, linkedPanelIndex, selectedPanelIndex ]);
+
+  /**
+   * Copies the panel picked in the dialog in below the selection, under a key of its own.
+   */
   const handleConfirmCloneFrom = () =>
   {
     if (cloneFromSelectedPanel === null)
     {
       return setCloneFromDialogOpen(false);
     }
-    if (cloneFromInsertIndex === null)
-    {
-      return setCloneFromDialogOpen(false);
-    }
 
-    const clonedParameters = cloneFromSelectedPanel.panelParameters.toSpliced(0, 0);
-    const clonedRewards = cloneFromSelectedPanel.panelRewards.toSpliced(0, 0);
-
-    const clonedPanel = {
-      ...cloneFromSelectedPanel,
-      panelParameters: clonedParameters,
-      panelRewards: clonedRewards,
-    } as Panel;
-
-    const updatedsdps = sdps.toSpliced(cloneFromInsertIndex, 0, clonedPanel);
-    setSdps(updatedsdps);
+    // the copy lands right below the selected run, as every add and clone does.
+    const { anchor, head } = panelTools.selection;
+    panelTools.insertCopies([ cloneFromSelectedPanel ], Math.max(anchor, head) + 1);
 
     setCloneFromDialogOpen(false);
-  };
-
-  const handleSearchChange = (term: string) =>
-  {
-    setSearchTerm(term);
-
-    if (term.trim() === '')
-    {
-      return;
-    }
-
-    // find the first non-header panel whose key or name matches
-    const foundIndex = sdps.findIndex(panel =>
-    {
-      if (!panel)
-      {
-        return false;
-      }
-
-      const keyMatches = panel.key.toLowerCase()
-        .includes(term.toLowerCase());
-      const nameMatches = (
-        panel.identity.name ?? ''
-      )
-        .toLowerCase()
-        .includes(term.toLowerCase());
-
-      return keyMatches || nameMatches;
-    });
-
-    if (foundIndex !== -1)
-    {
-      // scroll and select the item
-      listRef.current?.scrollToItem(foundIndex, 'start');
-      handleSdpListItemOnClickEvent(foundIndex);
-    }
   };
 
   const scrollListToIndex = (
@@ -671,50 +635,6 @@ const SdpBoard = () =>
     applyPanels(sdps.with(index, updatedPanel));
   };
 
-  const handleAddNewPanel = (index: number | null) =>
-  {
-    const newPanel = createBlankSdpPanel(
-      `NEO-${sdps.length}`,
-      `New Panel # ${sdps.length}`
-    );
-
-    const updatedsdps = (index === null)
-      ? [ newPanel ]
-      : sdps.toSpliced(index, 0, newPanel);
-
-    applyPanels(updatedsdps);
-  };
-
-  const handleClonePanel = (index: number) =>
-  {
-    if (!selectedPanel)
-    {
-      return;
-    }
-
-    const clonedParameters = selectedPanel.panelParameters.toSpliced(0, 0);
-    const clonedRewards = selectedPanel.panelRewards.toSpliced(0, 0);
-    const clonedPanel = {
-      ...selectedPanel,
-      panelParameters: clonedParameters,
-      panelRewards: clonedRewards,
-    } as Panel;
-
-    const updatedsdps = sdps.toSpliced(index, 0, clonedPanel);
-    applyPanels(updatedsdps);
-  };
-
-  const handleDeletePanel = (index: number) =>
-  {
-    if (!selectedPanel)
-    {
-      return;
-    }
-
-    const updatedsdps = sdps.toSpliced(index, 1);
-    applyPanels(updatedsdps);
-  };
-
   /**
    * Adds a new parameter to the currently selected panel.
    * @param {number | null} index The index to insert at, or null to start a new list.
@@ -933,9 +853,9 @@ const SdpBoard = () =>
       };
     }
 
-    const isHeader = sdp.key.endsWith('___');
+    const isHeader = sdp.key.endsWith(SDP_HEADER_SUFFIX);
     const next = sdps.at(index + 1);
-    const isNextHeader = next !== undefined && next.key.endsWith('___');
+    const isNextHeader = next !== undefined && next.key.endsWith(SDP_HEADER_SUFFIX);
     const nextHeaderColor = isNextHeader
       ? sdpRarityToMuiColor(next.progression.rarity)
       : undefined;
@@ -968,6 +888,9 @@ const SdpBoard = () =>
       iconIndex: sdp.identity.iconIndex,
       labelSx,
       listItemButtonSx,
+
+      // the search finds a panel by its key or its name.
+      searchText: `${sdp.key} ${sdp.identity.name ?? ''}`,
     };
   };
 
@@ -1460,72 +1383,32 @@ const SdpBoard = () =>
   };
 
   /**
-   * The panel list and its search box. With no panels loaded at all the list is replaced by the button
-   * that creates the first one, since an empty virtualized list gives an author nothing to act on.
+   * The panel list, searchable by key or name. An empty list still shows the bar under it, whose Add creates the
+   * first panel.
    */
   const renderPanelSidebar = () =>
   {
     return (
-      <>
-        {/* Search bar for SDPs */}
-        <TextField
-          variant={'outlined'}
-          label={'Search SDP'}
-          value={searchTerm}
-          onChange={(event) => handleSearchChange(event.target.value)}
-          size={'small'}
-          fullWidth
-          sx={{
-            marginTop: 1,
-            marginBottom: 1
+      <VirtualizedSidebarListRegion>
+        <VirtualizedSidebarList
+          ref={listRef}
+          itemCount={sdps.length}
+          itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+          fillContainer
+          listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+          labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+          selectedIndex={selectedPanelIndex}
+          getRow={getSdpSidebarRow}
+          onSelectIndex={(index) =>
+          {
+            handleSdpListItemOnClickEvent(index);
           }}
-          slotProps={{
-            input: {
-              endAdornment: searchTerm
-                ? (
-                  <Tooltip title={'Clear search'}>
-                    <Box
-                      component={'span'}
-                      sx={{ cursor: 'pointer' }}
-                      onClick={() => setSearchTerm('')}
-                    >
-                      ✕
-                    </Box>
-                  </Tooltip>
-                )
-                : null
-            }
-          }}
+          listWrapperRef={listWrapperRef}
+          searchable
+          searchLabel={'Search SDP'}
+          rowTools={panelTools}
         />
-        <VirtualizedSidebarListRegion onContextMenu={handlePanelListContextMenu}>
-          {sdps.length > 0
-            ? (
-              <VirtualizedSidebarList
-                ref={listRef}
-                itemCount={sdps.length}
-                itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
-                fillContainer
-                listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
-                labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
-                selectedIndex={selectedPanelIndex}
-                getRow={getSdpSidebarRow}
-                onSelectIndex={(index) =>
-                {
-                  handleSdpListItemOnClickEvent(index);
-                }}
-                listWrapperRef={listWrapperRef}
-              />
-            )
-            : (
-              <Button
-                fullWidth
-                startIcon={<Add/>}
-                onClick={() => handleAddNewPanel(null)}
-                variant={'contained'}
-              />
-            )}
-        </VirtualizedSidebarListRegion>
-      </>
+      </VirtualizedSidebarListRegion>
     );
   };
 
@@ -1690,6 +1573,7 @@ const SdpBoard = () =>
             <KeyTextField
               value={selectedPanel.key}
               onChange={handlePanelKeyChange}
+              takenKeys={RowIdentities.otherKeys(SDP_PANEL_IDENTITY, sdps, selectedPanelIndex)}
             />
           </Grid>
           <Grid size={6}>
@@ -1796,6 +1680,7 @@ const SdpBoard = () =>
             selectedIndex={selectedSubgroupIndex}
             onSelectIndex={setSelectedSubgroupIndex}
             onChange={applySubgroups}
+            onEdit={editSubgroups}
           />
         </Box>
       )}
@@ -1812,6 +1697,7 @@ const SdpBoard = () =>
             selectedIndex={selectedFamilyIndex}
             onSelectIndex={setSelectedFamilyIndex}
             onChange={applyFamilies}
+            onEdit={editFamilies}
           />
         </Box>
       )}
@@ -2170,87 +2056,6 @@ const SdpBoard = () =>
       </Alert>
     </Snackbar>
 
-    <Menu
-      open={panelListContextMenu !== null}
-      onClose={() => setPanelListContextMenu(null)}
-      anchorReference="anchorPosition"
-      anchorPosition={panelListContextMenu !== null
-        ? {
-          top: panelListContextMenu.mouseY,
-          left: panelListContextMenu.mouseX
-        }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddNewPanel(selectedPanelIndex);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleAddNewPanel(selectedPanelIndex + 1);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleClonePanel(selectedPanelIndex);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleClonePanel(selectedPanelIndex + 1);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        openCloneFromDialog(selectedPanelIndex);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone above from...</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        openCloneFromDialog(selectedPanelIndex + 1);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below from...</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleDeletePanel(selectedPanelIndex);
-        setPanelListContextMenu(null);
-      }}>
-        <ListItemIcon><Remove/></ListItemIcon>
-        <Typography>Remove selected</Typography>
-      </MenuItem>
-    </Menu>
-
     <Dialog
       open={rankupCostProjectionDialog}
       onClose={() => setRankupCostProjectionDialog(false)}
@@ -2322,7 +2127,7 @@ const SdpBoard = () =>
                 size={'small'}
                 label={'sdps'}
                 placeholder="Search panel name..."
-                helperText={'Pick the panel to clone and insert at the chosen position.'}
+                helperText={'Pick the panel to copy in below the selection.'}
               />;
             }}
           />
