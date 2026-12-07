@@ -72,6 +72,85 @@ describe('KeyTextField', () =>
       .toBeInTheDocument();
   });
 
+  it('warns under a key another entry already uses', () =>
+  {
+    // Arrange- the other entries' keys, holding the one typed.
+    const takenKeys = new Set([ 'bera', 'slime' ]);
+
+    // Act
+    render(
+      <KeyTextField
+        value="slime"
+        onChange={vi.fn()}
+        takenKeys={takenKeys}
+      />
+    );
+
+    // Assert
+    expect(screen.getByText('Another entry already uses this key.'))
+      .toBeInTheDocument();
+  });
+
+  it('says nothing under a key no other entry uses', () =>
+  {
+    // Arrange- the other entries' keys, one sharing the typed key's start.
+    const takenKeys = new Set([ 'bera', 'slime' ]);
+
+    // Act
+    render(
+      <KeyTextField
+        value="slime_copy"
+        onChange={vi.fn()}
+        takenKeys={takenKeys}
+      />
+    );
+
+    // Assert
+    expect(screen.queryByText('Another entry already uses this key.'))
+      .not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('slime_copy'))
+      .toBeInTheDocument();
+  });
+
+  it('says nothing under an empty key, even when another entry\'s key is empty too', () =>
+  {
+    // Arrange- an optional key, left empty on another entry as well.
+    const takenKeys = new Set([ '', 'ally' ]);
+
+    // Act
+    render(
+      <KeyTextField
+        value=""
+        onChange={vi.fn()}
+        takenKeys={takenKeys}
+      />
+    );
+
+    // Assert
+    expect(screen.queryByText('Another entry already uses this key.'))
+      .not.toBeInTheDocument();
+  });
+
+  it('hands on what was typed after cleaning it, for a list that cleans its keys', () =>
+  {
+    // Arrange- a list whose keys keep only lowercase word characters.
+    const handleChange = vi.fn();
+    render(
+      <KeyTextField
+        value=""
+        onChange={handleChange}
+        normalize={(typed) => typed.replace(/[^\w]/g, '').toLowerCase()}
+      />
+    );
+
+    // Act
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Red Meat!' } });
+
+    // Assert
+    expect(handleChange)
+      .toHaveBeenCalledWith('redmeat');
+  });
+
   it('applies monospace font family to the input root', () =>
   {
     render(

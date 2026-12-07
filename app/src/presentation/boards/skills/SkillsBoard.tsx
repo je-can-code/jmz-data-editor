@@ -75,9 +75,10 @@ import {
   VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
   VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
 } from '@presentation/components/board/VirtualizedSidebarList.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_SKILL_ROW } from '@services/rows/RowClear.ts';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
+import { RowSelector } from '@services/rows/RowSelector.ts';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import {
   type UsableItemDamageEditorValue,
@@ -89,6 +90,7 @@ import { type RPG_ApplyStateRow } from '@services/parsers/ApplyStateParser.ts';
 import { SystemService } from '@services/SystemService.ts';
 import { SkillJabsExtensionsPanel } from '@presentation/boards/skills/SkillJabsExtensionsPanel.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import { PassiveStatesFields } from '@presentation/components/passives/PassiveStatesFields.tsx';
 
 /**
  * MUI {@code sx} for formula and note fields that should render in a monospace font.
@@ -461,58 +463,6 @@ const SkillsBoard = () =>
     });
   }, [ applyStatePickerRows, selectedSkill ]);
 
-  /**
-   * Selected rows for the {@code passiveStateIds} multi-select, resolved to display labels.
-   *
-   * @returns Picker rows for the currently selected skill's granted passive states.
-   */
-  const selectedPassiveStatePickerValues = useMemo((): IdLabelRow[] =>
-  {
-    if (selectedSkill === null)
-    {
-      return [];
-    }
-    const byId = new Map(applyStatePickerRows.map((o) => [ o.id, o ]));
-    return selectedSkill.passiveStateIds.map((id) =>
-    {
-      const row = byId.get(id);
-      if (row !== undefined)
-      {
-        return row;
-      }
-      return {
-        id,
-        label: `${id}: (unset)`,
-      };
-    });
-  }, [ applyStatePickerRows, selectedSkill ]);
-
-  /**
-   * Selected rows for the {@code uniquePassiveStateIds} multi-select, resolved to display labels.
-   *
-   * @returns Picker rows for the currently selected skill's granted unique passive states.
-   */
-  const selectedUniquePassiveStatePickerValues = useMemo((): IdLabelRow[] =>
-  {
-    if (selectedSkill === null)
-    {
-      return [];
-    }
-    const byId = new Map(applyStatePickerRows.map((o) => [ o.id, o ]));
-    return selectedSkill.uniquePassiveStateIds.map((id) =>
-    {
-      const row = byId.get(id);
-      if (row !== undefined)
-      {
-        return row;
-      }
-      return {
-        id,
-        label: `${id}: (unset)`,
-      };
-    });
-  }, [ applyStatePickerRows, selectedSkill ]);
-
   const selectedSkillIdForExtendReverse =
     selectedSkill === null
       ? null
@@ -560,13 +510,26 @@ const SkillsBoard = () =>
   {
   });
 
-  const { updateUrl, linkedIndex } = useUrlSelection(
-    'skillId',
-    skills,
-    (s) => s.id,
-    (index) => handleSkillListItemOnClickEventRef.current(index, false),
-    (index) => listRef.current?.scrollToItem(index, 'smart')
-  );
+  // add, clone, delete, copy and paste whole skills like any other edit, lighting up Save. the tools also keep the
+  // shown skill in the address bar, follow links to one, and move with the arrow keys.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.Skills,
+    identity: NUMBERED,
+    rows: skills,
+    // read through the pending edit, which also settles it, so a copy takes what the fields show and the
+    // debounce can never fire after a paste, or land on a row that has since moved or gone.
+    getRows: skillsWithPendingEditApplied,
+    edit: setSkills,
+    toRow: (skill) => skill.toRmmz(),
+    fromRow: (row) => new RPG_SkillDomainModel(row),
+    blankRow: () => BLANK_SKILL_ROW,
+    selectedIndex: selectedSkillIndex,
+    onSelectIndex: (index) => handleSkillListItemOnClickEventRef.current(index),
+    listWrapperRef,
+    notify: (message, severity) => handleSnack(message, severity),
+    urlParam: 'skillId',
+  });
+  const { linkedIndex } = rowTools;
 
   /**
    * Selects a skill by list index and optionally keeps focus on the virtualized list.
@@ -585,11 +548,17 @@ const SkillsBoard = () =>
 
     setSelectedSkillIndex(index);
 
+    // an emptied list shows nothing.
+    if (index < 0)
+    {
+      setSelectedSkill(null);
+      return;
+    }
+
     if (skills.length > 0)
     {
       const skill = skills[index]!;
       setSelectedSkill(skill);
-      updateUrl(skill);
     }
 
     if (keepListFocus)
@@ -599,9 +568,6 @@ const SkillsBoard = () =>
   };
 
   handleSkillListItemOnClickEventRef.current = handleSkillListItemOnClickEvent;
-
-  const updateUrlRef = useRef(updateUrl);
-  updateUrlRef.current = updateUrl;
 
   const selectedSkillRef = useRef(selectedSkill);
   selectedSkillRef.current = selectedSkill;
@@ -624,7 +590,8 @@ const SkillsBoard = () =>
       return;
     }
 
-    if (selectedSkillRef.current === null && linkedIndex !== -1) return;
+    // a link to another skill picks it; a link to the skill already selected is no reason to wait.
+    if (selectedSkillRef.current === null && RowSelector.awaitsLink(selectedSkillIndex, linkedIndex)) return;
 
     const idx = Math.min(Math.max(0, selectedSkillIndex), skills.length - 1);
     let next: RPG_SkillDomainModel = skills[idx];
@@ -641,7 +608,6 @@ const SkillsBoard = () =>
     if (next !== selectedSkillRef.current)
     {
       setSelectedSkill(next);
-      updateUrlRef.current(next);
     }
   }, [ skills, selectedSkillIndex ]);
 
@@ -652,14 +618,16 @@ const SkillsBoard = () =>
       return;
     }
 
-    if (linkedIndex !== -1)
+    // show the selected skill, unless a link is about to pick another.
+    const index = RowSelector.ownPick(skills.length, selectedSkillIndex, linkedIndex);
+    if (index === -1)
     {
       return;
     }
 
     if (selectedSkill === null)
     {
-      handleSkillListItemOnClickEvent(0, false);
+      handleSkillListItemOnClickEvent(index, false);
     }
   }, [ skills.length ]);
 
@@ -844,70 +812,6 @@ const SkillsBoard = () =>
     {
       console.error('Failed to reload skills data:', error);
       handleSnack('Failed to reload skills data.', MuiSnackbarSeverity.Error);
-    }
-  };
-
-  /**
-   * Moves selection to the next skill in list order (wraps).
-   *
-   * @returns {void}
-   */
-  const handleIterateNext = () =>
-  {
-    const { length } = skills;
-    if (length === 0)
-    {
-      return;
-    }
-
-    const start = selectedSkillIndex ?? 0;
-    const nextIndex = (
-      start + 1
-    ) % length;
-
-    listRef.current?.scrollToItem(nextIndex, 'start');
-    handleSkillListItemOnClickEvent(nextIndex);
-  };
-
-  /**
-   * Moves selection to the previous skill in list order (wraps).
-   *
-   * @returns {void}
-   */
-  const handleIteratePrev = () =>
-  {
-    const { length } = skills;
-    if (length === 0)
-    {
-      return;
-    }
-
-    const start = selectedSkillIndex ?? 0;
-    const prevIndex = (
-      start - 1 + length
-    ) % length;
-
-    listRef.current?.scrollToItem(prevIndex, 'start');
-    handleSkillListItemOnClickEvent(prevIndex);
-  };
-
-  /**
-   * Arrow up/down navigation for the focused skill list.
-   *
-   * @param event Keyboard event from the list container.
-   * @returns {void}
-   */
-  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) =>
-  {
-    if (event.key === 'ArrowDown')
-    {
-      event.preventDefault();
-      handleIterateNext();
-    }
-    else if (event.key === 'ArrowUp')
-    {
-      event.preventDefault();
-      handleIteratePrev();
     }
   };
 
@@ -1723,9 +1627,15 @@ const SkillsBoard = () =>
     updateSkill(selectedSkill);
   };
 
-  const handlePassiveStateIdsChange = (
-    _event: SyntheticEvent,
-    options: IdLabelRow[]
+  /**
+   * Keeps the passive states the skill grants, plain and unique, on the skill's own fields; the skill writes its
+   * tags from them when it saves.
+   * @param {number[]} passiveStateIds The plain passives.
+   * @param {number[]} uniquePassiveStateIds The unique passives.
+   */
+  const handlePassiveStatesChange = (
+    passiveStateIds: number[],
+    uniquePassiveStateIds: number[]
   ) =>
   {
     if (!selectedSkill)
@@ -1733,21 +1643,8 @@ const SkillsBoard = () =>
       return;
     }
 
-    selectedSkill.passiveStateIds = options.map((o) => o.id);
-    updateSkill(selectedSkill);
-  };
-
-  const handleUniquePassiveStateIdsChange = (
-    _event: SyntheticEvent,
-    options: IdLabelRow[]
-  ) =>
-  {
-    if (!selectedSkill)
-    {
-      return;
-    }
-
-    selectedSkill.uniquePassiveStateIds = options.map((o) => o.id);
+    selectedSkill.passiveStateIds = passiveStateIds;
+    selectedSkill.uniquePassiveStateIds = uniquePassiveStateIds;
     updateSkill(selectedSkill);
   };
 
@@ -1895,22 +1792,6 @@ const SkillsBoard = () =>
     };
   }, [ skills ]);
 
-  // copy and paste whole skills like any other edit, lighting up Save.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.Skills,
-    selectedIndex: selectedSkillIndex,
-    onSelectIndex: (index) => handleSkillListItemOnClickEvent(index),
-    listWrapperRef,
-    // read through the pending edit, which also settles it, so a copy takes what the fields show and the
-    // debounce can never fire after a paste to put the row back the way it was.
-    getRows: skillsWithPendingEditApplied,
-    toRow: (skill) => skill.toRmmz(),
-    fromRow: (row) => new RPG_SkillDomainModel(row),
-    blankRow: BLANK_SKILL_ROW,
-    applyPaste: setSkills,
-    notify: (message, severity) => handleSnack(message, severity),
-  });
-
   useBoardActions({
     onSave: async () =>
     {
@@ -2006,9 +1887,8 @@ const SkillsBoard = () =>
           {
             handleSkillListItemOnClickEvent(index);
           }}
-          onListKeyDown={handleListKeyDown}
           listWrapperRef={listWrapperRef}
-          rowClipboard={rowClipboard}
+          rowTools={rowTools}
         />
           </>
         }
@@ -2750,49 +2630,10 @@ const SkillsBoard = () =>
                                   sources (skills, equips, states, actor/class data) declare the same state id;
                                   plain states stack once per declaring source.
                                 </Typography>
-                                <Autocomplete<IdLabelRow, true, false, false>
-                                  multiple
-                                  size={'small'}
-                                  options={applyStatePickerRows}
-                                  getOptionLabel={(o) => o.label}
-                                  isOptionEqualToValue={(
-                                    a,
-                                    b
-                                  ) => a.id === b.id}
-                                  value={selectedPassiveStatePickerValues}
-                                  onChange={handlePassiveStateIdsChange}
-                                  sx={{ width: '100%' }}
-                                  renderInput={(params) =>
-                                    (
-                                      <TextField
-                                        {...params}
-                                        variant={'outlined'}
-                                        label={'Passive states'}
-                                        placeholder={'Search states…'}
-                                      />
-                                    )}
-                                />
-                                <Autocomplete<IdLabelRow, true, false, false>
-                                  multiple
-                                  size={'small'}
-                                  options={applyStatePickerRows}
-                                  getOptionLabel={(o) => o.label}
-                                  isOptionEqualToValue={(
-                                    a,
-                                    b
-                                  ) => a.id === b.id}
-                                  value={selectedUniquePassiveStatePickerValues}
-                                  onChange={handleUniquePassiveStateIdsChange}
-                                  sx={{ width: '100%' }}
-                                  renderInput={(params) =>
-                                    (
-                                      <TextField
-                                        {...params}
-                                        variant={'outlined'}
-                                        label={'Passive states (unique)'}
-                                        placeholder={'Search states…'}
-                                      />
-                                    )}
+                                <PassiveStatesFields
+                                  passiveStateIds={selectedSkill.passiveStateIds}
+                                  uniquePassiveStateIds={selectedSkill.uniquePassiveStateIds}
+                                  onChange={handlePassiveStatesChange}
                                 />
                               </Stack>
                           </BoardSectionCard>

@@ -163,6 +163,41 @@ class RowSelector
 
     return indices;
   }
+
+  /**
+   * Determines whether a board should hold off showing a row by itself because a link in the address bar names a
+   * different row, which the list tools are about to select. A link naming the row the board already has selected is
+   * no reason to wait: the tools have nothing left to select, so a board waiting for them would show nothing at all.
+   * @param {number} selectedIndex The row the board has selected.
+   * @param {number} linkedIndex The row the address bar names, or -1 for none.
+   * @returns {boolean} True while the board should wait for the link.
+   */
+  static awaitsLink(selectedIndex: number, linkedIndex: number): boolean
+  {
+    return linkedIndex !== -1 && linkedIndex !== selectedIndex;
+  }
+
+  /**
+   * Picks the row a board that keeps a copy of its shown row fills that copy from by itself, when it holds none: on
+   * first load, after a reload, or after its copy was cleared. That is the row it has selected, or the first row
+   * when its selection lies outside the list, unless a link is about to select another.
+   * @param {number} rowCount How many rows the list holds.
+   * @param {number} selectedIndex The row the board has selected, or -1 for none.
+   * @param {number} linkedIndex The row the address bar names, or -1 for none.
+   * @returns {number} The row to show, or -1 to show nothing yet.
+   */
+  static ownPick(rowCount: number, selectedIndex: number, linkedIndex: number): number
+  {
+    // an empty list has nothing to show, and a link to another row is the list tools' to follow.
+    if (rowCount === 0 || RowSelector.awaitsLink(selectedIndex, linkedIndex))
+    {
+      return -1;
+    }
+
+    return selectedIndex >= 0 && selectedIndex < rowCount
+      ? selectedIndex
+      : 0;
+  }
 }
 
 export type { RowSelection };

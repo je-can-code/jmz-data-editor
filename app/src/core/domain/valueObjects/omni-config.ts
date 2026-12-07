@@ -71,64 +71,25 @@ const hydrateOmniConfig = (source: unknown): OmniConfigRoot =>
 };
 
 /**
- * A new, empty page whose key no existing page uses, so adding one can never take over a page enemies already name.
- * @param {MonsterTypeDefinition[]} monsterTypes The pages already in the file.
+ * The content of a new, empty page: no name, no icon, and its entries showing their stats. It carries the seed key,
+ * which the list tools replace with one no other page uses, so adding a page can never take over one enemies
+ * already name.
  * @returns {MonsterTypeDefinition} The new page.
  */
-const createMonsterType = (monsterTypes: MonsterTypeDefinition[]): MonsterTypeDefinition =>
+const createMonsterType = (): MonsterTypeDefinition =>
 {
-  // every key already taken.
-  const taken = new Set(monsterTypes.map(monsterType => monsterType.key));
-
-  // the plain key when it is free, or else the first numbered one that is.
-  let key = NEW_MONSTER_TYPE_KEY;
-  let suffix = 2;
-  while (taken.has(key))
-  {
-    key = `${NEW_MONSTER_TYPE_KEY}${String(suffix)}`;
-    suffix += 1;
-  }
-
   return {
-    key,
+    key: NEW_MONSTER_TYPE_KEY,
     name: '',
     iconIndex: 0,
     showsStats: true,
   };
 };
 
-/**
- * Moves one page a step earlier or later in the order the game flips between them.
- *
- * A page already at the end it is moving toward stays where it is; there is no wrapping, since the first page is also
- * the one the Monsterpedia opens on, and a page should only become that on purpose.
- * @param {MonsterTypeDefinition[]} monsterTypes The pages, in their current order.
- * @param {number} index The position of the page being moved.
- * @param {number} step -1 to move it earlier, 1 to move it later.
- * @returns {MonsterTypeDefinition[]} The pages in their new order.
- */
-const moveMonsterType = (monsterTypes: MonsterTypeDefinition[], index: number, step: number): MonsterTypeDefinition[] =>
-{
-  const destination = index + step;
-
-  // a page cannot move past either end.
-  if (destination < 0 || destination >= monsterTypes.length)
-  {
-    return monsterTypes;
-  }
-
-  // swap the page with its neighbor on that side.
-  const reordered = [ ...monsterTypes ];
-  [ reordered[ index ], reordered[ destination ] ] = [ reordered[ destination ], reordered[ index ] ];
-
-  return reordered;
-};
-
 export {
   createMonsterType,
   hydrateMonsterType,
   hydrateOmniConfig,
-  moveMonsterType,
   NEW_MONSTER_TYPE_KEY,
 };
 export type {

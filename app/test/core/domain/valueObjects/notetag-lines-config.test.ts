@@ -11,8 +11,8 @@ import {
  *
  *   - reading: every line has to come through with both of its fields, and a line left empty on purpose has to
  *     stay empty rather than vanish, since an empty sentence and a missing one mean different things in game
- *   - adding: a new line must never take a key another line already uses, or one sentence silently replaces the
- *     other the moment the game loads the file
+ *   - adding: a new line starts empty, under the seed key the list tools mint its own key from, which they keep
+ *     clear of every key another line uses
  */
 describe('hydrateNotetagLinesConfig', () =>
 {
@@ -67,32 +67,15 @@ describe('hydrateNotetagLine', () =>
 
 describe('createNotetagLine', () =>
 {
-  it('starts a new line on the plain key when nothing uses it', () =>
+  it('starts a new line empty, under the seed key', () =>
   {
-    // Arrange
-    const lines = [ { key: 'rewardMultiplier', template: 'Enemies yield {value} {reward}.' } ];
+    // Arrange- nothing; a new line depends on nothing already in the file.
 
     // Act
-    const line = createNotetagLine(lines);
+    const line = createNotetagLine();
 
     // Assert
     expect(line)
       .toEqual({ key: 'newLine', template: '' });
-  });
-
-  it('numbers the key past every one already taken', () =>
-  {
-    // Arrange - the plain key and its first number are both in use.
-    const lines = [
-      { key: 'newLine', template: '' },
-      { key: 'newLine2', template: '' },
-    ];
-
-    // Act
-    const line = createNotetagLine(lines);
-
-    // Assert
-    expect(line.key)
-      .toBe('newLine3');
   });
 });

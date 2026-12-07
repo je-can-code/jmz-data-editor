@@ -74,4 +74,47 @@ describe('drawCharacterFrame', () =>
     expect(context.drawImage)
       .not.toHaveBeenCalled();
   });
+
+  it('shrinks a frame bigger than a tile to fit the cell whole, rather than cropping it', () =>
+  {
+    // Arrange: a `$` sheet of 192 x 256 is one character, three patterns by four facings, so each frame is 64 x 64,
+    // as Jerald's and Rupert's are; drawn into a 56-pixel cell.
+    const context = { drawImage: vi.fn() };
+    const bigSheet = { width: 192, height: 256 };
+
+    // Act.
+    drawCharacterFrame(context, bigSheet as never, image({ characterName: '$chara_je' }), 0, 0, 56);
+
+    // Assert: the whole 64 x 64 frame lands as 56 x 56, filling the cell exactly.
+    expect(context.drawImage)
+      .toHaveBeenCalledWith(bigSheet, 64, 0, 64, 64, 0, 0, 56, 56);
+  });
+
+  it('centres a frame shrunk to fit when it is taller than it is wide', () =>
+  {
+    // Arrange: a `$` sheet of 192 x 384 makes each frame 64 wide by 96 tall; drawn into a 48-pixel cell at (10, 20).
+    const context = { drawImage: vi.fn() };
+    const tallSheet = { width: 192, height: 384 };
+
+    // Act.
+    drawCharacterFrame(context, tallSheet as never, image({ characterName: '$tall' }), 10, 20, 48);
+
+    // Assert: shrunk by half to 32 x 48, and moved right by 8 so it sits in the middle of the cell's width.
+    expect(context.drawImage)
+      .toHaveBeenCalledWith(tallSheet, 64, 0, 64, 96, 18, 20, 32, 48);
+  });
+
+  it('draws a frame exactly a tile in size as it always has, at the cell\'s corner', () =>
+  {
+    // Arrange: a normal sheet of 576 x 384 makes each frame 48 x 48, the engine's own tile size; drawn at 56.
+    const context = { drawImage: vi.fn() };
+    const tileSheet = { width: 576, height: 384 };
+
+    // Act.
+    drawCharacterFrame(context, tileSheet as never, image(), 0, 0, 56);
+
+    // Assert: scaled like a tile, which here fills the cell, and never moved.
+    expect(context.drawImage)
+      .toHaveBeenCalledWith(tileSheet, 48, 0, 48, 48, 0, 0, 56, 56);
+  });
 });

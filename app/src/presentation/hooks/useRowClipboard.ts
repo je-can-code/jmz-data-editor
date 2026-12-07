@@ -1,29 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
-import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import { MuiSnackbarSeverity } from '@core/enums/MuiSnackbar.ts';
 import { pageWindowShell } from '@core/infrastructure/shell/WindowShell.ts';
 import {
-  type DatabaseRow,
   type RowPastePlan,
   type RowPasteWrite,
   ROW_CLIPBOARD_FORMAT,
   RowClipboard,
 } from '@services/rows/RowClipboard.ts';
 import { RowClear } from '@services/rows/RowClear.ts';
+import { NUMBERED, type RowIdentity } from '@services/rows/RowIdentity.ts';
 import { type RowSelection, RowSelector } from '@services/rows/RowSelector.ts';
 import type {
   RowClipboardMenuPosition,
   RowClipboardMenuProps,
-} from '@presentation/components/board/RowClipboardMenu.tsx';
+} from '@presentation/components/board/RowToolsMenu.tsx';
 
 /**
- * What a database board tells {@link useRowClipboard} about its rows and how it edits them.
+ * What a board tells {@link useRowClipboard} about its rows and how it edits them.
  */
-type RowClipboardOptions<TModel extends DatabaseRow, TRow extends DatabaseRow> = {
+type RowClipboardOptions<TModel extends object, TRow extends object> = {
   /**
-   * The table the board lists, written into every copy and checked on every paste.
+   * The list the board shows, written into every copy and checked on every paste: a database table's file name, or
+   * a config list's id, such as `config.quest.json#quests`.
    */
-  table: DatabaseFilenames;
+  table: string;
+
+  /**
+   * What a refused paste calls this list ("Quests", "SDP panels"). Left out, the table's file name stands in, with
+   * its `.json` taken off.
+   */
+  listLabel?: string;
+
+  /**
+   * How the list knows its rows, which decides what a paste and a clear keep: a database table's numbering when left
+   * out, or a keyed list's key.
+   */
+  identity?: RowIdentity<TRow>;
 
   /**
    * The row the board has selected and is showing.
@@ -116,7 +128,7 @@ type RowClipboardHandle = {
   onListKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
 
   /**
-   * Everything the list's {@link RowClipboardMenu} needs.
+   * Everything the clipboard half of the list's {@link RowToolsMenu} needs.
    */
   menu: RowClipboardMenuProps;
 
@@ -126,6 +138,17 @@ type RowClipboardHandle = {
    * typed but not yet applied, then starts over rather than outliving the content it was typed against.
    */
   pasteRevision: number;
+
+  /**
+   * The run as it stands, resolved against the row the board is showing: what Clone, Delete and Move act on.
+   */
+  selection: RowSelection;
+
+  /**
+   * Sets the run itself, and shows the row it ends on. This is how moved rows stay selected as a run, and how the
+   * single row a Delete lands on replaces whatever run was selected before.
+   */
+  select: (selection: RowSelection) => void;
 };
 
 /**
@@ -177,15 +200,15 @@ const describePaste = (plan: RowPasteWrite): string =>
 /**
  * Explains a paste that was refused.
  * @param {Exclude<RowPastePlan, RowPasteWrite>} plan The refused paste.
- * @param {DatabaseFilenames} table The table the author was pasting into.
+ * @param {string} label What the list the author was pasting into is called.
  * @returns {string} Why nothing was pasted, for the author.
  */
-const describeRefusal = (plan: Exclude<RowPastePlan, RowPasteWrite>, table: DatabaseFilenames): string =>
+const describeRefusal = (plan: Exclude<RowPastePlan, RowPasteWrite>, label: string): string =>
 {
   switch (plan.outcome)
   {
     case 'other-table':
-      return `${tableLabel(plan.table)} rows cannot be pasted into ${tableLabel(table)}.`;
+      return `${plan.label ?? tableLabel(plan.table)} rows cannot be pasted into ${label}.`;
     case 'no-target':
       return 'Select a row to paste onto.';
     case 'not-rows':
@@ -212,12 +235,14 @@ const describeRefusal = (plan: Exclude<RowPastePlan, RowPasteWrite>, table: Data
  * @param {RowClipboardOptions<TModel, TRow>} options The board's table, selection, rows and edit path.
  * @returns {RowClipboardHandle} What the board's list needs to offer copy, paste and clear.
  */
-const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
+const useRowClipboard = <TModel extends object, TRow extends object>(
   options: RowClipboardOptions<TModel, TRow>,
 ): RowClipboardHandle =>
 {
   const {
     table,
+    listLabel,
+    identity = NUMBERED,
     selectedIndex,
     onSelectIndex,
     listWrapperRef,
@@ -229,6 +254,9 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
     notify,
     readClipboard = readThroughShell,
   } = options;
+
+  // what a refused paste calls this list.
+  const label = listLabel ?? tableLabel(table);
 
   const [ selection, setSelection ] = useState<RowSelection | null>(null);
   const [ menuPosition, setMenuPosition ] = useState<RowClipboardMenuPosition | null>(null);
@@ -265,7 +293,7 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
     const copied = indices.map((index) => toRow(rows[ index ]));
 
     return {
-      text: RowClipboard.copy(table, copied),
+      text: RowClipboard.copy(table, copied, listLabel),
       count: copied.length,
     };
   };
@@ -281,12 +309,12 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
     const plan = RowClipboard.plan(text, table, rows.length, RowSelector.first(activeSelection));
     if (plan.outcome !== 'paste')
     {
-      notify(describeRefusal(plan, table), MuiSnackbarSeverity.Warning);
+      notify(describeRefusal(plan, label), MuiSnackbarSeverity.Warning);
       return;
     }
 
     // write it the way the board writes any other edit.
-    applyPaste((current) => RowClipboard.apply(current, plan, fromRow));
+    applyPaste((current) => RowClipboard.apply(current, plan, fromRow, identity));
     notify(describePaste(plan), MuiSnackbarSeverity.Success);
 
     // start the shown row's editors over when the paste lands on it, since the row keeps its id through it.
@@ -312,7 +340,7 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
     }
 
     // write it the way the board writes any other edit.
-    applyPaste((current) => RowClear.apply(current, indices, blankRow, fromRow));
+    applyPaste((current) => RowClear.apply(current, indices, blankRow, fromRow, identity));
     notify(`Cleared ${rowCountLabel(indices.length)}.`, MuiSnackbarSeverity.Success);
 
     // the shown row always lies inside its own run, so its editors start over the same way a paste does.
@@ -505,6 +533,20 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
     });
   };
 
+  /**
+   * Sets the run itself, and shows the row it ends on. The run survives the board catching up, because the row the
+   * board shows next is the very row the run ends on.
+   * @param {RowSelection} next The run to select.
+   */
+  const handleSelect = (next: RowSelection): void =>
+  {
+    setSelection(next);
+    if (next.head !== selectedIndex)
+    {
+      onSelectIndex(next.head);
+    }
+  };
+
   return {
     isSelected: (index: number) => RowSelector.contains(activeSelection, index),
     onRowClick: handleRowClick,
@@ -518,6 +560,8 @@ const useRowClipboard = <TModel extends DatabaseRow, TRow extends DatabaseRow>(
       onClose: () => setMenuPosition(null),
     },
     pasteRevision,
+    selection: activeSelection,
+    select: handleSelect,
   };
 };
 

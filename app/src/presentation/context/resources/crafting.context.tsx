@@ -1,5 +1,8 @@
 import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
-import { createCompositeConfigContext } from '@presentation/context/resources/factories/composite-config.factory.tsx';
+import {
+  createCompositeConfigContext,
+  listEditor,
+} from '@presentation/context/resources/factories/composite-config.factory.tsx';
 
 /**
  * Provide the base context for Crafting configuration.
@@ -104,6 +107,12 @@ export function useCrafting()
     setCategories,
     setIngredientTypes,
     setProfessions,
+
+    // updater-form writers, which the list tools write through
+    editRecipes: listEditor(setConfig, 'recipes'),
+    editCategories: listEditor(setConfig, 'categories'),
+    editIngredientTypes: listEditor(setConfig, 'ingredientTypes'),
+    editProfessions: listEditor(setConfig, 'professions'),
 
     // base controls
     save,

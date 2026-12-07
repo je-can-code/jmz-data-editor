@@ -57,9 +57,10 @@ import {
   VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
   VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
 } from '@presentation/components/board/VirtualizedSidebarList.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_STATE_ROW } from '@services/rows/RowClear.ts';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
+import { RowSelector } from '@services/rows/RowSelector.ts';
 import DatabaseFilenames from '@core/enums/DatabaseFilenames.ts';
 import { RMMZ_STATE_MOTION_OPTIONS, } from '@core/enums/RmmzStateMotion.ts';
 import { RMMZ_STATE_OVERLAY_OPTIONS, } from '@core/enums/RmmzStateOverlay.ts';
@@ -2629,13 +2630,23 @@ const StatesBoard = () =>
   {
   });
 
-  const { updateUrl, linkedIndex } = useUrlSelection(
-    'stateId',
-    states,
-    (s) => s.id,
-    (index) => handleStateListItemOnClickEventRef.current(index, false),
-    (index) => listRef.current?.scrollToItem(index, 'smart'),
-  );
+  // add, clone, delete, copy and paste whole states like any other edit, lighting up Save. the tools also keep the
+  // shown state in the address bar, follow links to one, and move with the arrow keys.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.States,
+    identity: NUMBERED,
+    rows: states,
+    edit: setStates,
+    toRow: (state) => state.toRmmz(),
+    fromRow: (row) => new RPG_StateDomainModel(row),
+    blankRow: () => BLANK_STATE_ROW,
+    selectedIndex: selectedStateIndex,
+    onSelectIndex: (index) => handleStateListItemOnClickEventRef.current(index),
+    listWrapperRef,
+    notify: (message, severity) => handleSnack(message, severity),
+    urlParam: 'stateId',
+  });
+  const { linkedIndex } = rowTools;
 
   /**
    * Selects a state by list index and optionally keeps focus on the virtualized list.
@@ -2651,11 +2662,17 @@ const StatesBoard = () =>
   {
     setSelectedStateIndex(index);
 
+    // an emptied list shows nothing. checked first, since at(-1) would hand back the last state instead.
+    if (index < 0)
+    {
+      setSelectedState(null);
+      return;
+    }
+
     if (states.length > 0)
     {
       const state = states.at(index)!;
       setSelectedState(state);
-      updateUrl(state);
     }
 
     if (keepListFocus)
@@ -2665,9 +2682,6 @@ const StatesBoard = () =>
   };
 
   handleStateListItemOnClickEventRef.current = handleStateListItemOnClickEvent;
-
-  const updateUrlRef = useRef(updateUrl);
-  updateUrlRef.current = updateUrl;
 
   /**
    * After reload or project switch, {@code states} is a new array of fresh models; without this, {@code selectedState}
@@ -2681,8 +2695,9 @@ const StatesBoard = () =>
       return;
     }
 
-    // a link to a state picks it; nothing is bound until it has.
-    if (selectedState === null && linkedIndex !== -1)
+    // a link to another state picks it, and nothing is bound until it has; a link to the state already selected is no
+    // reason to wait.
+    if (selectedState === null && RowSelector.awaitsLink(selectedStateIndex, linkedIndex))
     {
       return;
     }
@@ -2702,7 +2717,6 @@ const StatesBoard = () =>
     if (next !== selectedState)
     {
       setSelectedState(next);
-      updateUrlRef.current(next);
     }
   }, [ states, selectedStateIndex, selectedState, linkedIndex ]);
 
@@ -2713,14 +2727,16 @@ const StatesBoard = () =>
       return;
     }
 
-    if (linkedIndex !== -1)
+    // show the selected state, unless a link is about to pick another.
+    const index = RowSelector.ownPick(states.length, selectedStateIndex, linkedIndex);
+    if (index === -1)
     {
       return;
     }
 
     if (selectedState === null)
     {
-      handleStateListItemOnClickEvent(0, false);
+      handleStateListItemOnClickEvent(index, false);
     }
   }, [ states.length ]);
 
@@ -2882,70 +2898,6 @@ const StatesBoard = () =>
   };
 
   /**
-   * Moves selection to the next state in list order (wraps).
-   *
-   * @returns {void}
-   */
-  const handleIterateNext = () =>
-  {
-    const { length } = states;
-    if (length === 0)
-    {
-      return;
-    }
-
-    const start = selectedStateIndex ?? 0;
-    const nextIndex = (
-      start + 1
-    ) % length;
-
-    listRef.current?.scrollToItem(nextIndex, 'start');
-    handleStateListItemOnClickEvent(nextIndex);
-  };
-
-  /**
-   * Moves selection to the previous state in list order (wraps).
-   *
-   * @returns {void}
-   */
-  const handleIteratePrev = () =>
-  {
-    const { length } = states;
-    if (length === 0)
-    {
-      return;
-    }
-
-    const start = selectedStateIndex ?? 0;
-    const prevIndex = (
-      start - 1 + length
-    ) % length;
-
-    listRef.current?.scrollToItem(prevIndex, 'start');
-    handleStateListItemOnClickEvent(prevIndex);
-  };
-
-  /**
-   * Arrow up/down navigation for the focused state list.
-   *
-   * @param event Keyboard event from the list container.
-   * @returns {void}
-   */
-  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) =>
-  {
-    if (event.key === 'ArrowDown')
-    {
-      event.preventDefault();
-      handleIterateNext();
-    }
-    else if (event.key === 'ArrowUp')
-    {
-      event.preventDefault();
-      handleIteratePrev();
-    }
-  };
-
-  /**
    * Maps a state array index to a virtualized sidebar row.
    *
    * @param index Row index in {@link states}.
@@ -2969,20 +2921,6 @@ const StatesBoard = () =>
       iconIndex: state.iconIndex,
     };
   }, [ states ]);
-
-  // copy and paste whole states like any other edit, lighting up Save.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.States,
-    selectedIndex: selectedStateIndex,
-    onSelectIndex: (index) => handleStateListItemOnClickEvent(index),
-    listWrapperRef,
-    getRows: () => states,
-    toRow: (state) => state.toRmmz(),
-    fromRow: (row) => new RPG_StateDomainModel(row),
-    blankRow: BLANK_STATE_ROW,
-    applyPaste: setStates,
-    notify: (message, severity) => handleSnack(message, severity),
-  });
 
   useBoardActions({
     onSave: async () =>
@@ -3079,9 +3017,8 @@ const StatesBoard = () =>
           {
             handleStateListItemOnClickEvent(index);
           }}
-          onListKeyDown={handleListKeyDown}
           listWrapperRef={listWrapperRef}
-          rowClipboard={rowClipboard}
+          rowTools={rowTools}
         />
           </>
         }
@@ -4048,7 +3985,7 @@ const StatesBoard = () =>
                       note={selectedState.note}
                       onNoteChange={patchStateNaturalGrowthNote}
                       subjectId={selectedState.id}
-                      revision={rowClipboard.pasteRevision}
+                      revision={rowTools.rowRevision}
                     />
                   </Stack>
                 </Box>

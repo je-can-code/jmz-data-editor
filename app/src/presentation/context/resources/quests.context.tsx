@@ -1,5 +1,8 @@
 import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
-import { createCompositeConfigContext } from '@presentation/context/resources/factories/composite-config.factory.tsx';
+import {
+  createCompositeConfigContext,
+  listEditor,
+} from '@presentation/context/resources/factories/composite-config.factory.tsx';
 
 export const {
   Provider: QuestsProvider,
@@ -76,6 +79,11 @@ export function useQuests()
     setQuests,
     setTags,
     setCategories,
+
+    // updater-form writers, which the list tools write through
+    editQuests: listEditor(setConfig, 'quests'),
+    editTags: listEditor(setConfig, 'tags'),
+    editCategories: listEditor(setConfig, 'categories'),
 
     // base controls
     save,

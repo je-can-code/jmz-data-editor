@@ -1,33 +1,33 @@
-import { type ChangeEvent, type MouseEvent, useState } from 'react';
+import { type ChangeEvent, useRef, useState } from 'react';
 import {
   Box,
   Divider,
   Grid,
   IconButton,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
-  styled,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Add, Construction, ContentCopy, Engineering, Key, Remove } from '@mui/icons-material';
+import { Add, Construction, Remove } from '@mui/icons-material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import {
+  VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
+  VirtualizedSidebarList,
+} from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import { IconIndexField } from '@presentation/components/icons/IconIndexField.tsx';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 
 import Profession = Crafting.Profession;
-
-// matches the monospaced list rows the other crafting tabs use, so keys line up while scanning.
-const EntryText = styled(ListItemText)`
-  font-family: monospace;
-`;
 
 /**
  * The properties required to author the professions.
@@ -35,9 +35,16 @@ const EntryText = styled(ListItemText)`
 type ProfessionsTabProps = {
   /** The professions as they currently stand. */
   professions: Profession[];
-  /** Called with the full replacement list whenever anything changes. */
+  /** Called with the full replacement list whenever a field of a profession changes. */
   onChange: (updated: Profession[]) => void;
+  /** Rewrites the professions through an updater run against the list as it stands; the list tools write this way. */
+  onEdit: (update: (current: Profession[]) => Profession[]) => void;
 };
+
+/**
+ * How the list tools know a profession: by its key.
+ */
+const PROFESSION_IDENTITY = keyedByKey<Profession>();
 
 /**
  * Builds a blank profession, ready to be named.
@@ -63,16 +70,14 @@ const buildEmptyProfession = (): Profession =>
  * four rungs deep and survival runs ten, and neither needs to know the other exists. A tier past the end of the
  * table has no price, which lets a roster grow past its economy without pricing itself by accident, and a
  * profession with no prices at all is simply not for sale.
- * @param {ProfessionsTabProps} props The professions and the change handler.
+ * @param {ProfessionsTabProps} props The professions and the change handlers.
  */
-const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
+const ProfessionsTab = ({ professions, onChange, onEdit }: ProfessionsTabProps) =>
 {
   //region state
   const [ selectedIndex, setSelectedIndex ] = useState<number>(0);
-  const [ contextMenu, setContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
   //endregion state
 
   // the selection is held as an index so that adding and removing rows keeps the cursor somewhere sensible.
@@ -81,99 +86,25 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
   // an absent table and an empty one mean the same thing here, so the editor only ever deals in an array.
   const selectedTierPrices = selectedProfession?.tierPrices ?? [];
 
-  //region actions
-  /**
-   * Selects a profession for editing.
-   * @param {number} index The index of the profession that was clicked.
-   */
-  const handleListItemOnClickEvent = (index: number) =>
-  {
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Opens the list's context menu where the pointer is.
-   * @param {MouseEvent} event The originating right-click.
-   */
-  const handleListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const next = contextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setContextMenu(next);
-  };
-
-  /**
-   * Closes the list's context menu.
-   */
-  const handleContextMenuOnCloseEvent = () =>
-  {
-    setContextMenu(null);
-  };
-  //endregion actions
+  // add, clone, delete, move, copy and paste professions. a clone is a deep copy, so retuning its price table never
+  // retunes its source's.
+  const rowTools = useListRows<Profession, Profession>({
+    listId: `${ConfigFilenames.Crafting}#professions`,
+    listLabel: 'Professions',
+    identity: PROFESSION_IDENTITY,
+    rows: professions,
+    edit: onEdit,
+    toRow: (profession) => profession,
+    fromRow: (row) => row,
+    blankRow: buildEmptyProfession,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: CLEAN_KEY_LISTS.professions.seed,
+  });
 
   //region updates
-  /**
-   * Inserts a blank profession at a position and selects it.
-   * @param {number} index Where the new profession should sit.
-   */
-  const handleAddProfession = (index: number) =>
-  {
-    const updated = [ ...professions ];
-    updated.splice(index, 0, buildEmptyProfession());
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Copies the selected profession to a position and selects the copy.
-   * @param {number} index Where the copy should sit.
-   */
-  const handleCloneProfession = (index: number) =>
-  {
-    if (selectedProfession === null)
-    {
-      return;
-    }
-
-    // the price table is copied rather than shared, or retuning the clone would silently retune its source.
-    const clone = {
-      ...selectedProfession,
-      tierPrices: [ ...selectedTierPrices ],
-    };
-
-    const updated = [ ...professions ];
-    updated.splice(index, 0, clone);
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Removes a profession, leaving the cursor on the row that took its place.
-   * @param {number} index The profession to remove.
-   */
-  const handleDeleteProfession = (index: number) =>
-  {
-    if (professions.length === 0)
-    {
-      return;
-    }
-
-    const updated = [ ...professions ];
-    updated.splice(index, 1);
-
-    onChange(updated);
-    setSelectedIndex(Math.max(0, Math.min(index, updated.length - 1)));
-  };
-
   /**
    * Applies a partial change to the selected profession.
    * @param {Partial<Profession>} patch The fields that changed.
@@ -192,21 +123,6 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
     };
 
     onChange(updated);
-  };
-
-  /**
-   * Updates the key categories name this profession by.
-   * @param {ChangeEvent<HTMLInputElement>} event The field's change event.
-   */
-  const handleKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
-  {
-    // categories reference a profession by this key, so it is held to the same shape as every other key in the
-    // configuration rather than accepting punctuation that would have to be escaped later.
-    const cleaned = event.target.value
-      .replace(/[^\w-]/g, '')
-      .toLowerCase();
-
-    patchSelectedProfession({ key: cleaned });
   };
 
   /**
@@ -283,41 +199,28 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
 
   //region render
   /**
-   * Renders one row of the profession list.
-   * @param {Profession} profession The profession to render.
-   * @param {number} index Its position in the list.
+   * Resolves one row of the profession list, with the profession's own icon.
+   * @param {number} index The row being drawn.
+   * @returns {VirtualizedSidebarRow} The row.
    */
-  const renderListItem = (
-    profession: Profession,
-    index: number
-  ) =>
+  const getRow = (index: number): VirtualizedSidebarRow =>
   {
-    // an unnamed row still needs to be findable, or a freshly added profession looks like it never arrived.
+    const profession = professions[ index ];
+    if (profession === undefined)
+    {
+      return { type: 'spacer' };
+    }
+
+    // an unnamed row still needs to be findable, or a profession with its key cleared looks like it never arrived.
     const label = profession.key.length > 0
       ? `${profession.key}: ${profession.name}`
       : '(unnamed)';
 
-    return (
-      <ListItem
-        key={index}
-        dense
-        disableGutters
-      >
-        <ListItemButton
-          onClick={() => handleListItemOnClickEvent(index)}
-          selected={selectedIndex === index}
-        >
-          <ListItemIcon>
-            {(selectedIndex === index)
-              ? <Engineering color={'secondary'}/>
-              : <Construction color={'info'}/>}
-          </ListItemIcon>
-          <EntryText
-            primary={label}
-            disableTypography/>
-        </ListItemButton>
-      </ListItem>
-    );
+    return {
+      type: 'item',
+      label,
+      iconIndex: profession.iconIndex,
+    };
   };
 
   /**
@@ -352,17 +255,21 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
             are only a handful of professions today, but the layout should not change shape if that stops being
             true.
           */}
-          <Box
-            onContextMenu={handleListContextMenu}
-            sx={{
-              cursor: 'context-menu',
-              maxHeight: '70vh',
-              overflowY: 'auto',
-            }}
-          >
-            <List dense>
-              {professions.map((profession, index) => renderListItem(profession, index))}
-            </List>
+          <Box sx={{ height: '70vh', display: 'flex', flexDirection: 'column' }}>
+            <VirtualizedSidebarList
+              itemCount={professions.length}
+              itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+              listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+              labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+              selectedIndex={selectedIndex}
+              getRow={getRow}
+              onSelectIndex={setSelectedIndex}
+              listWrapperRef={listWrapperRef}
+              fillContainer
+              searchable
+              searchLabel={'Search professions'}
+              rowTools={rowTools}
+            />
           </Box>
         </BoardSectionCard>
       </Grid>
@@ -381,24 +288,16 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
             <BoardSectionCard title={'Profession'}>
               <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                 <Grid size={6}>
-                  <TextField
-                    required
-                    variant={'outlined'}
-                    label={'Key'}
+                  {/*
+                    categories reference a profession by this key, so it is held to the same shape as every other key
+                    in the configuration rather than accepting punctuation that would have to be escaped later.
+                  */}
+                  <KeyTextField
                     value={selectedProfession.key}
-                    onChange={handleKeyOnChangeEvent}
-                    size={'small'}
-                    fullWidth
+                    onChange={(key) => patchSelectedProfession({ key })}
+                    normalize={CLEAN_KEY_LISTS.professions.normalize}
+                    takenKeys={RowIdentities.otherKeys(PROFESSION_IDENTITY, professions, selectedIndex)}
                     helperText={'What categories name this profession by.'}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position={'start'}>
-                            <Key/>
-                          </InputAdornment>
-                        ),
-                      },
-                    }}
                   />
                 </Grid>
 
@@ -502,70 +401,13 @@ const ProfessionsTab = ({ professions, onChange }: ProfessionsTabProps) =>
           : (
             <BoardEmptyState
               icon={<Construction sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-              message={'Select a profession from the list, or right-click to add one.'}
+              message={'Select a profession from the list, or add one with the button under it.'}
             />
           )}
       </Grid>
     </Grid>
 
-    <Menu
-      open={contextMenu !== null}
-      onClose={handleContextMenuOnCloseEvent}
-      anchorReference={'anchorPosition'}
-      anchorPosition={contextMenu !== null
-        ? {
-          top: contextMenu.mouseY,
-          left: contextMenu.mouseX
-        }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddProfession(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleAddProfession(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneProfession(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneProfession(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-
-      <MenuItem dense onClick={() =>
-      {
-        handleDeleteProfession(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Remove/></ListItemIcon>
-        <Typography>Remove Selected</Typography>
-      </MenuItem>
-    </Menu>
+    <BoardNotice notice={notice} onClose={close}/>
   </>;
 };
 

@@ -251,6 +251,10 @@ type CommandListMenuProps = {
 /**
  * The list's context menu: add a command at the row, the clipboard, duplicate and delete, a conditional branch's
  * else, and folding.
+ *
+ * It neither holds focus nor restores it. The list takes the keys back itself, at the moment a choice closes the
+ * menu, so a menu still guarding focus would pull them straight back into itself just before it vanishes, and a
+ * restore would come afterwards and land on top of whatever the choice opened, the add's search above all.
  * @param {CommandListMenuProps} props What it offers and does.
  * @returns {React.JSX.Element} The menu.
  */
@@ -259,6 +263,8 @@ const CommandListMenu = (props: CommandListMenuProps) =>
   const { menu, row, hasSelection, hasElse } = props;
   return (
     <Menu
+      disableEnforceFocus
+      disableRestoreFocus
       open={menu !== null && row !== null}
       onClose={props.onClose}
       anchorReference={'anchorPosition'}
@@ -506,6 +512,17 @@ const CommandList = (props: CommandListProps) =>
   const closeSearch = () =>
   {
     setSearch(null);
+    containerRef.current?.focus();
+  };
+
+  /**
+   * Closes the context menu and gives the keys back to the list. The menu never hands focus back itself: it would do
+   * so after its choice had run, and pull the keys out of the search its own add had just opened, which closes the
+   * moment it loses them.
+   */
+  const closeMenu = () =>
+  {
+    setMenu(null);
     containerRef.current?.focus();
   };
 
@@ -859,7 +876,7 @@ const CommandList = (props: CommandListProps) =>
    */
   const withClipboard = (use: (clipboard: Clipboard) => Promise<void>) =>
   {
-    setMenu(null);
+    closeMenu();
     if (navigator.clipboard === undefined)
     {
       setNotice('This window cannot reach the clipboard from a menu; use Ctrl+C, Ctrl+X and Ctrl+V instead.');
@@ -876,7 +893,7 @@ const CommandList = (props: CommandListProps) =>
    */
   const pasteFromMenu = () =>
   {
-    setMenu(null);
+    closeMenu();
     shell.readClipboard(COMMAND_CLIPBOARD_FORMAT)
       .then(text =>
       {
@@ -1258,7 +1275,7 @@ const CommandList = (props: CommandListProps) =>
    */
   const fromMenu = (choice: () => void) => () =>
   {
-    setMenu(null);
+    closeMenu();
     choice();
   };
 
@@ -1300,7 +1317,7 @@ const CommandList = (props: CommandListProps) =>
         row={menuRow}
         hasSelection={chosen.length > 0}
         hasElse={menuBranch === null ? null : hasElseBranch(list, menuBranch)}
-        onClose={() => setMenu(null)}
+        onClose={closeMenu}
         onAdd={fromMenu(() => menu !== null && openSearchAt(menu.head, ''))}
         onCopy={() => withClipboard(clipboard => clipboard.writeText(editor.copy(chosen)))}
         onCut={() => withClipboard(async clipboard =>

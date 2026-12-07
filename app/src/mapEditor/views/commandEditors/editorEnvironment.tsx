@@ -157,6 +157,7 @@ const useMapInfos = (): readonly (RmmzMapInfo | null)[] | null =>
 export {
   EditorEnvironmentProvider,
   EMPTY_ENVIRONMENT,
+  settleWhileCurrent,
   useDatabaseOptions,
   useEditorEnvironment,
   useFaceNames,

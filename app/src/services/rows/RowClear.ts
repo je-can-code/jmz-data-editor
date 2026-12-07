@@ -1,4 +1,4 @@
-import type { DatabaseRow } from '@services/rows/RowClipboard.ts';
+import { NUMBERED, type RowIdentity, RowIdentities } from '@services/rows/RowIdentity.ts';
 import RPG_Item = Rmmz.Implementations.RPG_Item;
 import RPG_Skill = Rmmz.Implementations.RPG_Skill;
 import RPG_Enemy = Rmmz.Implementations.RPG_Enemy;
@@ -6,6 +6,7 @@ import RPG_State = Rmmz.Implementations.RPG_State;
 import RPG_Armor = Rmmz.Implementations.RPG_Armor;
 import RPG_Weapon = Rmmz.Implementations.RPG_Weapon;
 import RPG_Class = Rmmz.Implementations.RPG_Class;
+import RPG_Actor = Rmmz.Implementations.RPG_Actor;
 
 /**
  * The blank row each board's Clear resets a row to, keeping only the id it already had- exactly what RPG
@@ -180,26 +181,56 @@ const BLANK_CLASS_ROW: RPG_Class = {
 };
 
 /**
- * Whole-row Clear for the database boards, the way RPG Maker MZ's own database does it: every field of the
- * selected row, or the whole run a Shift-click selected, resets to that table's blank row above, while the
- * row's own id survives- because the id is its place in its table and everything else in the project points
- * at it by that id. Every row outside the cleared run is handed back exactly as it was.
+ * The blank Actor row. Unlike the rows above, it could not be checked against two projects: neither the editor's
+ * template nor chef-adventure has ever held a blank actor. It was verified instead against the one MZ-made project on
+ * hand that does, the example project inside RPG Maker MZ's "Essentials Set Z" pack
+ * (`dlc/Essentials Set Z/tilesets/MZEZ_Tiles_ExampleProject/data/Actors.json`, whose rows 2 to 4 are blank), and
+ * it carries exactly the fields MZ's own sample actors do. A max level of 99 is what makes J-LevelMaster give a new
+ * actor its default max level, like every other actor.
+ */
+const BLANK_ACTOR_ROW: RPG_Actor = {
+  id: 0,
+  battlerName: '',
+  characterIndex: 0,
+  characterName: '',
+  classId: 1,
+  equips: [ 0, 0, 0, 0, 0 ],
+  faceIndex: 0,
+  faceName: '',
+  traits: [],
+  initialLevel: 1,
+  maxLevel: 99,
+  name: '',
+  nickname: '',
+  note: '',
+  profile: '',
+};
+
+/**
+ * Whole-row Clear for the editor's lists, the way RPG Maker MZ's own database does it: every field of the
+ * selected row, or the whole run a Shift-click selected, resets to that list's blank row, while the row's own
+ * id survives- because the id is its place in its table and everything else in the project points at it by
+ * that id. A row of a keyed list keeps its own key the same way (see {@link RowIdentity}). Every row outside
+ * the cleared run is handed back exactly as it was.
  */
 class RowClear
 {
   /**
-   * Resets a run of rows to a table's blank row, keeping each row's own id.
+   * Resets a run of rows to a list's blank row, keeping each row's own id or key.
    * @param {TModel[]} list The board's rows as they stand right now.
    * @param {number[]} indices The index of every row to clear.
-   * @param {TRow} blankRow The table's blank row, exactly as RPG Maker MZ's database writes one, apart from id.
-   * @param {(row: TRow) => TModel} fromRow Builds a board row out of a row as the table writes it to disk.
+   * @param {TRow} blankRow The list's blank row: for a table, exactly as RPG Maker MZ's database writes one, apart
+   * from its id.
+   * @param {(row: TRow) => TModel} fromRow Builds a board row out of a row as the list writes it to disk.
+   * @param {RowIdentity<TRow>} identity How the list knows its rows; a database table's numbering when left out.
    * @returns {TModel[]} A new list holding the cleared rows, and every other row exactly as it was.
    */
-  static apply<TModel extends DatabaseRow, TRow extends DatabaseRow>(
+  static apply<TModel extends object, TRow extends object>(
     list: TModel[],
     indices: number[],
     blankRow: TRow,
     fromRow: (row: TRow) => TModel,
+    identity: RowIdentity<TRow> = NUMBERED,
   ): TModel[]
   {
     const cleared = new Set(indices);
@@ -212,11 +243,8 @@ class RowClear
         return entry;
       }
 
-      // take the table's blank row, but keep this row's own id.
-      const blanked = {
-        ...blankRow,
-        id: entry.id,
-      } as TRow;
+      // take the list's blank row, but keep this row's own id or key.
+      const blanked = RowIdentities.keep(identity, entry, blankRow);
 
       return fromRow(blanked);
     });
@@ -225,6 +253,7 @@ class RowClear
 
 export {
   RowClear,
+  BLANK_ACTOR_ROW,
   BLANK_ITEM_ROW,
   BLANK_SKILL_ROW,
   BLANK_ENEMY_ROW,

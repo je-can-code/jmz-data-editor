@@ -201,74 +201,70 @@ describe('NoteNormalizer.prependBlock', () =>
   });
 });
 
-describe('NoteNormalizer.replaceOrAppendInline', () =>
+describe('NoteNormalizer.setSingleLine', () =>
 {
-  it('replaces the first matching line inline (non-global regex) and normalizes', () =>
+  it('puts the new line where the tag already was, so changing a value never moves it', () =>
   {
-    const base = [
-      '<l1:alpha>',
-      '<tag: 1>',
-      '<l2:beta>',
-    ].join('\n');
+    // Arrange- the tag sits between two others.
+    const base = [ '<sight:5>', '<defaultAi:vanguard>', '<pursuit:15>' ].join('\n');
 
-    const regex = /<tag: ?\d+>/i; // non-global
-    const newTag = '<tag: 10>';
+    // Act
+    const result = NoteNormalizer.setSingleLine(base, /<defaultAi:[^>]*>/i, '<defaultAi:wizard>');
 
-    const result = NoteNormalizer.replaceOrAppendInline(base, regex, newTag);
-
-    const expected = [
-      '<l1:alpha>',
-      '<tag: 10>',
-      '<l2:beta>',
-    ].join('\n');
-
+    // Assert
     expect(result)
-      .toBe(expected);
+      .toBe([ '<sight:5>', '<defaultAi:wizard>', '<pursuit:15>' ].join('\n'));
   });
 
-  it('replaces only the first occurrence when multiple match (global regex, lastIndex safe)', () =>
+  it('drops any further lines carrying the tag, so it is never said twice', () =>
   {
-    const base = [
-      '<tag: 1>',
-      '<middle:keep>',
-      '<tag: 2>',
-    ].join('\n');
+    // Arrange
+    const base = [ '<noSwitch>', '<sight:5>', '<noSwitch>' ].join('\n');
 
-    const globalRegex = /<tag: ?\d+>/g; // global
-    const newTag = '<tag: 99>';
+    // Act
+    const result = NoteNormalizer.setSingleLine(base, /<noSwitch>/i, '<noSwitch>');
 
-    const result = NoteNormalizer.replaceOrAppendInline(base, globalRegex, newTag);
-
-    const expected = [
-      '<tag: 99>',
-      '<middle:keep>',
-      '<tag: 2>',
-    ].join('\n');
-
+    // Assert
     expect(result)
-      .toBe(expected);
+      .toBe([ '<noSwitch>', '<sight:5>' ].join('\n'));
   });
 
-  it('appends at the end when no matching line is found (normalized)', () =>
+  it('adds the line at the end when the note does not carry the tag yet', () =>
   {
-    const base = [
-      '<a:one>\r\n',
-      '\n',
-      '<b:two>\r',
-    ].join('');
+    // Arrange
+    const base = '<sight:5>';
 
-    const regex = /<missing:tag>/i;
-    const newTag = '<missing:tag>';
+    // Act
+    const result = NoteNormalizer.setSingleLine(base, /<noSwitch>/i, '<noSwitch>');
 
-    const result = NoteNormalizer.replaceOrAppendInline(base, regex, newTag);
-
-    const expected = [
-      '<a:one>',
-      '<b:two>',
-      '<missing:tag>',
-    ].join('\n');
-
+    // Assert
     expect(result)
-      .toBe(expected);
+      .toBe([ '<sight:5>', '<noSwitch>' ].join('\n'));
+  });
+
+  it('removes every line carrying the tag when given none', () =>
+  {
+    // Arrange
+    const base = [ '<noSwitch>', '<sight:5>', '<noSwitch>' ].join('\n');
+
+    // Act
+    const result = NoteNormalizer.setSingleLine(base, /<noSwitch>/i, null);
+
+    // Assert
+    expect(result)
+      .toBe('<sight:5>');
+  });
+
+  it('matches every line with a global regex, whatever lastIndex it was left at', () =>
+  {
+    // Arrange- a global regex, whose lastIndex would skip matches if it were not reset for each line.
+    const base = [ '<baseSlots:[1]>', '<baseSlots:[2]>' ].join('\n');
+
+    // Act
+    const result = NoteNormalizer.setSingleLine(base, /<baseSlots:\[[^\]]*]>/gi, '<baseSlots:[3]>');
+
+    // Assert
+    expect(result)
+      .toBe('<baseSlots:[3]>');
   });
 });

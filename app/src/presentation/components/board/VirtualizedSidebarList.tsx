@@ -2,6 +2,7 @@ import React, {
   ChangeEvent,
   forwardRef,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -27,8 +28,12 @@ import {
   KeyboardArrowRight,
 } from "@mui/icons-material";
 import { IconSetSprite } from "@presentation/components/icons/IconSetSprite.tsx";
-import { RowClipboardMenu } from '@presentation/components/board/RowClipboardMenu.tsx';
-import type { RowClipboardHandle } from '@presentation/hooks/useRowClipboard.ts';
+import { RowToolsBar } from '@presentation/components/board/RowToolsBar.tsx';
+import { RowToolsMenu } from '@presentation/components/board/RowToolsMenu.tsx';
+import type { RowToolsHandle } from '@presentation/hooks/useListRows.ts';
+import { useRowDrag } from '@presentation/hooks/useRowDrag.ts';
+import { dragRowSx, RowGrip } from '@presentation/components/board/RowGrip.tsx';
+import { RowDrag } from '@services/rows/RowDrag.ts';
 
 /**
  * Standard sidebar list-column shell: grows with {@link EditorBoardSplitLayout}, constrains height for react-window.
@@ -63,6 +68,11 @@ type VirtualizedSidebarRow =
       title?: string;
       labelSx?: SxProps<Theme>;
       listItemButtonSx?: SxProps<Theme>;
+      /**
+       * What the search box matches against, when it should match more than the label: the SDP panels' list shows
+       * a panel's name, but finds it by its key too.
+       */
+      searchText?: string;
     };
 
 type VirtualizedSidebarListProps = {
@@ -88,17 +98,12 @@ type VirtualizedSidebarListProps = {
    */
   getRow: (index: number) => VirtualizedSidebarRow;
   onSelectIndex: (index: number) => void;
-  onListKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   listWrapperRef: React.RefObject<HTMLDivElement | null>;
   /**
    * When true, applies {@link VIRTUALIZED_SIDEBAR_LIST_REGION_SX} on the root so the list column
    * stretches under {@link EditorBoardSplitLayout}; {@link listHeight} is only used until measured.
    */
   fillContainer?: boolean;
-  /**
-   * Optional context menu on the list column (e.g. SDP / crafting recipe list).
-   */
-  onContextMenu?: React.MouseEventHandler<HTMLDivElement>;
   /**
    * When true, renders a search bar above the list with prev/next navigation.
    * Search matches against each item row's {@link VirtualizedSidebarRow.label}.
@@ -109,10 +114,10 @@ type VirtualizedSidebarListProps = {
    */
   searchLabel?: string;
   /**
-   * When set, rows can be Shift-clicked into a run and copied, pasted or cleared whole, by shortcut and
-   * from a right-click menu on the rows (see {@link useRowClipboard}).
+   * When set, the list carries the list tools (see {@link useListRows}): Shift-click runs, the right-click menu, the
+   * bar of actions under the rows, Del to clear, the arrow keys, and scrolling to whatever row the tools select.
    */
-  rowClipboard?: RowClipboardHandle;
+  rowTools?: RowToolsHandle;
 };
 
 const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListProps>(
@@ -126,18 +131,38 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
       selectedIndex,
       getRow,
       onSelectIndex,
-      onListKeyDown,
       listWrapperRef,
       fillContainer = false,
-      onContextMenu,
       searchable = false,
       searchLabel = 'Search',
-      rowClipboard,
+      rowTools,
     } = props;
 
     const listColumnRef = useRef<HTMLDivElement>(null);
     const listAreaRef = useRef<HTMLDivElement>(null);
     const internalListRef = useRef<FixedSizeList>(null);
+
+    // the element react-window scrolls, which a drag measures its gap against and scrolls along near its edges.
+    const listOuterRef = useRef<HTMLDivElement | null>(null);
+
+    // drag rows by their grip on a list whose rows can move. every row is one height, so the gap under the pointer
+    // is a matter of arithmetic on how far down the scrolled list it is, rows drawn or not.
+    const drag = useRowDrag({
+      rowTools,
+      rowCount: itemCount,
+      listElement: () => listOuterRef.current,
+      gapAt: (clientY) =>
+      {
+        const element = listOuterRef.current;
+        if (element === null)
+        {
+          return 0;
+        }
+
+        const offsetY = clientY - element.getBoundingClientRect().top + element.scrollTop;
+        return RowDrag.gapForFixedRows(offsetY, itemSize, itemCount);
+      },
+    });
 
     const [ listViewportWidthPx, setListViewportWidthPx ] = useState(320);
     const [ listViewportHeightPx, setListViewportHeightPx ] = useState(listHeight);
@@ -206,7 +231,7 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
       {
         const idx = (startIndex + direction * step + itemCount) % itemCount;
         const row = getRow(idx);
-        if (row.type === 'item' && row.label.toLowerCase().includes(query))
+        if (row.type === 'item' && (row.searchText ?? row.label).toLowerCase().includes(query))
         {
           return idx;
         }
@@ -220,16 +245,18 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
       onSelectIndex(idx);
     }, [ onSelectIndex ]);
 
-    /**
-     * Runs the row clipboard's own key handling- Del clears the selection- before the board's, so a board
-     * that also listens for keys here (arrow-key navigation, say) still sees every key it cares about.
-     * @param {React.KeyboardEvent<HTMLDivElement>} event The key event from the list.
-     */
-    const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) =>
+    // scroll to whatever row the list tools last selected: a new row, a moved run, a link, an arrow key.
+    // the revision says when to scroll; the ref says where, as it stands at that moment.
+    const scrollRevision = rowTools?.scrollTarget.revision ?? 0;
+    const scrollIndexRef = useRef(-1);
+    scrollIndexRef.current = rowTools?.scrollTarget.index ?? -1;
+    useEffect(() =>
     {
-      rowClipboard?.onListKeyDown(event);
-      onListKeyDown?.(event);
-    };
+      if (scrollIndexRef.current >= 0)
+      {
+        internalListRef.current?.scrollToItem(scrollIndexRef.current, 'smart');
+      }
+    }, [ scrollRevision ]);
 
     const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) =>
     {
@@ -264,6 +291,28 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
       }
     };
 
+    /**
+     * The marker at the start of a row: a green double arrow on the row the board shows, a plain one on the other rows
+     * of a run, so a run reads the same on every list, and an arrow on the rest.
+     * @param {number} index The row.
+     * @param {boolean} isRowSelected Whether the row is part of the selection.
+     * @returns {React.JSX.Element} The marker.
+     */
+    const renderRowMarker = (index: number, isRowSelected: boolean) =>
+    {
+      if (selectedIndex === index)
+      {
+        return <DoubleArrow color={"success"} fontSize={"small"}/>;
+      }
+
+      if (isRowSelected)
+      {
+        return <DoubleArrow fontSize={"small"}/>;
+      }
+
+      return <KeyboardArrowRight color={"warning"} fontSize={"small"}/>;
+    };
+
     const renderRow = (rowProps: ListChildComponentProps) =>
     {
       const {
@@ -287,15 +336,16 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
         : row.label;
 
       // highlight every row of a copy and paste run, not only the row the board shows.
-      const isRowSelected = rowClipboard === undefined
+      const isRowSelected = rowTools === undefined
         ? selectedIndex === index
-        : rowClipboard.isSelected(index);
+        : rowTools.isSelected(index);
 
       return (
         <ListItem
           dense
           disableGutters
           key={index}
+          data-row-index={index}
           sx={{
             alignItems: "stretch",
             py: 0,
@@ -327,6 +377,7 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
                 ...(row.listItemButtonSx !== undefined
                   ? [ row.listItemButtonSx ]
                   : []),
+                dragRowSx(drag, index, itemCount),
               ] as SxProps<Theme>
             }
             selected={isRowSelected}
@@ -338,31 +389,26 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
             onClick={(event) =>
             {
               // let copy and paste decide the run of selected rows too, when it is on.
-              if (rowClipboard === undefined)
+              if (rowTools === undefined)
               {
                 onSelectIndex(index);
                 return;
               }
 
-              rowClipboard.onRowClick(index, event);
+              rowTools.onRowClick(index, event);
             }}
-            onContextMenu={rowClipboard === undefined
+            onContextMenu={rowTools === undefined
               ? undefined
-              : (event) => rowClipboard.onRowContextMenu(index, event)}
+              : (event) => rowTools.onRowContextMenu(index, event)}
           >
+            {drag.enabled
+              ? <RowGrip {...drag.gripProps(index)}/>
+              : null}
             <ListItemIcon sx={{
               minWidth: "22px",
               py: 0,
             }}>
-              {(selectedIndex === index)
-                ? <DoubleArrow
-                  color={"success"}
-                  fontSize={"small"}
-                />
-                : <KeyboardArrowRight
-                  color={"warning"}
-                  fontSize={"small"}
-                />}
+              {renderRowMarker(index, isRowSelected)}
             </ListItemIcon>
             <ListItemIcon
               sx={{
@@ -483,23 +529,23 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
 
         <Box
           ref={listAreaRef}
-          onContextMenu={onContextMenu}
           sx={{
             overflow: 'hidden',
             width: '100%',
             ...(fillContainer
               ? { flex: 1, minHeight: 0 }
               : {}),
-            ...(onContextMenu !== undefined || rowClipboard !== undefined
+            ...(rowTools !== undefined
               ? { cursor: 'context-menu' }
               : {}),
           }}
         >
+          {/* the list tools' keys: Del clears the selection, and the arrows move it. */}
           <div
             ref={listWrapperRef}
             tabIndex={0}
             role={"listbox"}
-            onKeyDown={handleListKeyDown}
+            onKeyDown={rowTools?.onListKeyDown}
             style={{
               outline: "none",
               width: "100%",
@@ -521,6 +567,7 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
                   (ref as React.MutableRefObject<FixedSizeList | null>).current = instance;
                 }
               }}
+              outerRef={listOuterRef}
               height={resolvedListHeight}
               width={listViewportWidthPx}
               itemSize={itemSize}
@@ -532,8 +579,11 @@ const VirtualizedSidebarList = forwardRef<FixedSizeList, VirtualizedSidebarListP
           </div>
         </Box>
 
-        {rowClipboard !== undefined && (
-          <RowClipboardMenu {...rowClipboard.menu}/>
+        {rowTools !== undefined && (
+          <>
+            <RowToolsBar {...rowTools.bar}/>
+            <RowToolsMenu {...rowTools.menu}/>
+          </>
         )}
       </Box>
     );
@@ -544,7 +594,6 @@ VirtualizedSidebarList.displayName = "VirtualizedSidebarList";
 
 type VirtualizedSidebarListRegionProps = {
   children: React.ReactNode;
-  onContextMenu?: React.MouseEventHandler<HTMLDivElement>;
 };
 
 /**
@@ -552,27 +601,13 @@ type VirtualizedSidebarListRegionProps = {
  * Uses the same layout rules as {@link VirtualizedSidebarList} with {@code fillContainer}.
  *
  * @param props.children Region content.
- * @param props.onContextMenu Optional context menu handler for the whole slot.
  * @returns MUI {@link Box} wrapper.
  */
 const VirtualizedSidebarListRegion = (props: VirtualizedSidebarListRegionProps) =>
 {
-  const {
-    children,
-    onContextMenu,
-  } = props;
-
   return (
-    <Box
-      onContextMenu={onContextMenu}
-      sx={{
-        ...VIRTUALIZED_SIDEBAR_LIST_REGION_SX,
-        ...(onContextMenu !== undefined
-          ? { cursor: "context-menu" }
-          : {}),
-      }}
-    >
-      {children}
+    <Box sx={VIRTUALIZED_SIDEBAR_LIST_REGION_SX}>
+      {props.children}
     </Box>
   );
 };

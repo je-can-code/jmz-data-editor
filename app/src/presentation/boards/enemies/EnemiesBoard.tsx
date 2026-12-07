@@ -53,10 +53,12 @@ import { useBoardActions } from '@presentation/context/board-actions.context.tsx
 import { RPG_EnemyDomainModel } from '@core/domain/entities/RPG_EnemyDomainModel.ts';
 import { EnemyJabsConfigs } from '@boards/enemies/EnemyJabsConfigs.tsx';
 import { EnemyPassiveAbs } from '@boards/enemies/EnemyPassiveAbs.tsx';
-import { useUrlSelection } from '@presentation/hooks/useUrlSelection.ts';
-import { useRowClipboard } from '@presentation/hooks/useRowClipboard.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
 import { BLANK_ENEMY_ROW } from '@services/rows/RowClear.ts';
-import { RowClipboardMenu } from '@presentation/components/board/RowClipboardMenu.tsx';
+import { NUMBERED } from '@services/rows/RowIdentity.ts';
+import { RowSelector } from '@services/rows/RowSelector.ts';
+import { RowToolsBar } from '@presentation/components/board/RowToolsBar.tsx';
+import { RowToolsMenu } from '@presentation/components/board/RowToolsMenu.tsx';
 import { useEnemyPlacements } from '@presentation/hooks/useEnemyPlacements.ts';
 import { EnemyPlacements } from '@boards/enemies/EnemyPlacements.tsx';
 import { pageMapLink } from '@core/infrastructure/shell/MapLink.ts';
@@ -123,11 +125,17 @@ const EnemiesBoard = () =>
   {
     setSelectedEnemyIndex(index);
 
+    // an emptied list shows nothing. checked first, since at(-1) would hand back the last enemy instead.
+    if (index < 0)
+    {
+      setSelectedEnemy(null);
+      return;
+    }
+
     if (enemies?.length > 0)
     {
       const enemy = enemies.at(index)!;
       setSelectedEnemy(enemy);
-      updateUrl(enemy);
     }
 
     if (keepListFocus)
@@ -137,16 +145,37 @@ const EnemiesBoard = () =>
     }
   };
 
-  const { updateUrl, linkedIndex } = useUrlSelection(
-    'enemyId',
-    enemies,
-    (e) => e.id,
-    (index) => handleEnemyListItemOnClickEvent(index, false),
-    (index) => listRef.current?.scrollToItem(index, 'smart')
-  );
+  const listWrapperRef = useRef<HTMLDivElement>(null);
 
-  const updateUrlRef = useRef(updateUrl);
-  updateUrlRef.current = updateUrl;
+  // add, clone, delete, copy and paste whole enemies like any other edit, lighting up Save. the tools also keep the
+  // shown enemy in the address bar, follow links to one, and move with the arrow keys.
+  const rowTools = useListRows({
+    listId: DatabaseFilenames.Enemies,
+    identity: NUMBERED,
+    rows: enemies,
+    edit: setEnemies,
+    toRow: (enemy) => enemy.toRmmz(),
+    fromRow: (row) => new RPG_EnemyDomainModel(row),
+    blankRow: () => BLANK_ENEMY_ROW,
+    selectedIndex: selectedEnemyIndex,
+    onSelectIndex: (index) => handleEnemyListItemOnClickEvent(index),
+    listWrapperRef,
+    notify: (message, severity) => handleSnack(message, severity),
+    urlParam: 'enemyId',
+  });
+  const { linkedIndex } = rowTools;
+
+  // this list draws itself, so it scrolls itself to whatever row the tools select: the revision says when, the ref
+  // says where, as it stands at that moment.
+  const scrollIndexRef = useRef(-1);
+  scrollIndexRef.current = rowTools.scrollTarget.index;
+  useEffect(() =>
+  {
+    if (scrollIndexRef.current >= 0)
+    {
+      listRef.current?.scrollToItem(scrollIndexRef.current, 'smart');
+    }
+  }, [ rowTools.scrollTarget.revision ]);
 
   /**
    * Rebinds {@code selectedEnemy} when {@code enemies} is replaced (reload / project switch) so the detail pane matches disk.
@@ -159,7 +188,8 @@ const EnemiesBoard = () =>
       return;
     }
 
-    if (!selectedEnemy && linkedIndex !== -1) return;
+    // a link to another enemy picks it; a link to the enemy already selected is no reason to wait.
+    if (!selectedEnemy && RowSelector.awaitsLink(selectedEnemyIndex, linkedIndex)) return;
 
     const idx = Math.min(Math.max(0, selectedEnemyIndex), enemies.length - 1);
     let next: RPG_EnemyDomainModel = enemies[idx];
@@ -176,11 +206,8 @@ const EnemiesBoard = () =>
     if (next !== selectedEnemy)
     {
       setSelectedEnemy(next);
-      updateUrlRef.current(next);
     }
   }, [ enemies, selectedEnemyIndex, selectedEnemy, linkedIndex ]);
-
-  const listWrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() =>
   {
@@ -318,86 +345,6 @@ const EnemiesBoard = () =>
     }
   };
 
-  const isValidEnemy = (enemy?: RPG_EnemyDomainModel | null) =>
-  {
-    if (!enemy)
-    {
-      return false;
-    }
-    if (!enemy.name || enemy.name.length === 0)
-    {
-      return false;
-    }
-    return true;
-  };
-
-  const findNextValidIndex = (
-    startIndex: number,
-    direction: 1 | -1
-  ) =>
-  {
-    const { length } = enemies;
-    if (length === 0)
-    {
-      return startIndex;
-    }
-
-    for (let step = 1; step < length; step++)
-    {
-      const idx = (
-        startIndex + (
-          direction * step
-        ) + length
-      ) % length;
-      if (isValidEnemy(enemies[ idx ]))
-      {
-        return idx;
-      }
-    }
-
-    return startIndex;
-  };
-
-  const handleIterateNext = () =>
-  {
-    const start = selectedEnemyIndex ?? 0;
-    const nextIndex = findNextValidIndex(start, 1);
-
-    if (nextIndex !== start)
-    {
-      listRef.current?.scrollToItem(nextIndex, 'start');
-      handleEnemyListItemOnClickEvent(nextIndex);
-    }
-  };
-
-  const handleIteratePrev = () =>
-  {
-    const start = selectedEnemyIndex ?? 0;
-    const prevIndex = findNextValidIndex(start, -1);
-
-    if (prevIndex !== start)
-    {
-      listRef.current?.scrollToItem(prevIndex, 'start');
-      handleEnemyListItemOnClickEvent(prevIndex);
-    }
-  };
-
-  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) =>
-  {
-    // let the row clipboard's own key handling- Del clears the selection- see the key first.
-    rowClipboard.onListKeyDown(event);
-
-    if (event.key === 'ArrowDown')
-    {
-      event.preventDefault();
-      handleIterateNext();
-    }
-    else if (event.key === 'ArrowUp')
-    {
-      event.preventDefault();
-      handleIteratePrev();
-    }
-  };
   //endregion actions
 
   //region updates
@@ -485,19 +432,6 @@ const EnemiesBoard = () =>
   };
   //endregion update parameters
 
-  // copy and paste whole enemies like any other edit, lighting up Save.
-  const rowClipboard = useRowClipboard({
-    table: DatabaseFilenames.Enemies,
-    selectedIndex: selectedEnemyIndex,
-    onSelectIndex: (index) => handleEnemyListItemOnClickEvent(index),
-    listWrapperRef,
-    getRows: () => enemies,
-    toRow: (enemy) => enemy.toRmmz(),
-    fromRow: (row) => new RPG_EnemyDomainModel(row),
-    blankRow: BLANK_ENEMY_ROW,
-    applyPaste: setEnemies,
-    notify: (message, severity) => handleSnack(message, severity),
-  });
   //endregion updates
 
   //region render
@@ -517,7 +451,7 @@ const EnemiesBoard = () =>
     }
 
     // mark the other rows of a run, which a copy takes along with it.
-    if (rowClipboard.isSelected(index))
+    if (rowTools.isSelected(index))
     {
       return <DoubleArrow fontSize={'small'}/>;
     }
@@ -590,15 +524,15 @@ const EnemiesBoard = () =>
               }
             }
           }}
-          selected={rowClipboard.isSelected(index)}
+          selected={rowTools.isSelected(index)}
           onMouseDown={(e) =>
           {
             // keep keyboard focus on the wrapper
             e.preventDefault();
           }}
           tabIndex={-1}
-          onClick={(event) => rowClipboard.onRowClick(index, event)}
-          onContextMenu={(event) => rowClipboard.onRowContextMenu(index, event)}
+          onClick={(event) => rowTools.onRowClick(index, event)}
+          onContextMenu={(event) => rowTools.onRowContextMenu(index, event)}
         >
           <ListItemIcon
             sx={{ minWidth: '24px' }}
@@ -786,7 +720,7 @@ const EnemiesBoard = () =>
           ref={listWrapperRef}
           tabIndex={0}
           role={'listbox'}
-          onKeyDown={handleListKeyDown}
+          onKeyDown={rowTools.onListKeyDown}
           style={{
             cursor: 'context-menu',
             outline: 'none',
@@ -805,8 +739,9 @@ const EnemiesBoard = () =>
             {renderEnemyListItem}
           </FixedSizeList>
         </div>
-        <RowClipboardMenu {...rowClipboard.menu}/>
+        <RowToolsMenu {...rowTools.menu}/>
         </Box>
+        <RowToolsBar {...rowTools.bar}/>
           </>
         }
       >
@@ -981,7 +916,7 @@ const EnemiesBoard = () =>
                       />
                       <EnemiesExtraDrops
                         selectedEnemy={selectedEnemy}
-                        revision={rowClipboard.pasteRevision}
+                        revision={rowTools.rowRevision}
                         updateEnemy={updateEnemy}
                         handleSnack={handleSnack}
                       />

@@ -1,31 +1,25 @@
-import { type ChangeEvent, type MouseEvent, useState } from 'react';
-import {
-  Box,
-  Divider,
-  Grid,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
-  styled,
-  TextField,
-  Typography,
-} from '@mui/material';
-import { Add, ContentCopy, Key, LocalDining, Remove, Restaurant } from '@mui/icons-material';
+import { type ChangeEvent, useRef, useState } from 'react';
+import { Box, Grid, TextField } from '@mui/material';
+import { LocalDining } from '@mui/icons-material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import {
+  VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
+  VirtualizedSidebarList,
+} from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import { IconIndexField } from '@presentation/components/icons/IconIndexField.tsx';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 
 import IngredientType = Crafting.IngredientType;
-
-// matches the monospaced list rows the other crafting tabs use, so keys line up while scanning.
-const EntryText = styled(ListItemText)`
-  font-family: monospace;
-`;
 
 /**
  * The properties required to author the ingredient type vocabulary.
@@ -33,9 +27,16 @@ const EntryText = styled(ListItemText)`
 type IngredientTypesTabProps = {
   /** The types as they currently stand. */
   types: IngredientType[];
-  /** Called with the full replacement list whenever anything changes. */
+  /** Called with the full replacement list whenever a field of a type changes. */
   onChange: (updated: IngredientType[]) => void;
+  /** Rewrites the types through an updater run against the list as it stands; the list tools write this way. */
+  onEdit: (update: (current: IngredientType[]) => IngredientType[]) => void;
 };
+
+/**
+ * How the list tools know a type: by its key.
+ */
+const TYPE_IDENTITY = keyedByKey<IngredientType>();
 
 /**
  * Builds a blank type, ready to be named.
@@ -58,108 +59,37 @@ const buildEmptyType = (): IngredientType =>
  * Everything else in the editor reads its choices from this list, so a type only exists once it is defined here.
  * The list is deliberately flat: an ingredient carries whatever combination of types makes sense for it, and a
  * recipe slot accepts anything carrying all the types it asks for.
- * @param {IngredientTypesTabProps} props The types and the change handler.
+ * @param {IngredientTypesTabProps} props The types and the change handlers.
  */
-const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
+const IngredientTypesTab = ({ types, onChange, onEdit }: IngredientTypesTabProps) =>
 {
   //region state
   const [ selectedIndex, setSelectedIndex ] = useState<number>(0);
-  const [ contextMenu, setContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
   //endregion state
 
   // the selection is held as an index so that adding and removing rows keeps the cursor somewhere sensible.
   const selectedType = types[ selectedIndex ] ?? null;
 
-  //region actions
-  /**
-   * Selects a type for editing.
-   * @param {number} index The index of the type that was clicked.
-   */
-  const handleListItemOnClickEvent = (index: number) =>
-  {
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Opens the list's context menu where the pointer is.
-   * @param {MouseEvent} event The originating right-click.
-   */
-  const handleListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const next = contextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setContextMenu(next);
-  };
-
-  /**
-   * Closes the list's context menu.
-   */
-  const handleContextMenuOnCloseEvent = () =>
-  {
-    setContextMenu(null);
-  };
-  //endregion actions
+  // add, clone, delete, move, copy and paste types; a new type's key is minted clean, so it reads as typed.
+  const rowTools = useListRows<IngredientType, IngredientType>({
+    listId: `${ConfigFilenames.Crafting}#ingredientTypes`,
+    listLabel: 'Ingredient types',
+    identity: TYPE_IDENTITY,
+    rows: types,
+    edit: onEdit,
+    toRow: (type) => type,
+    fromRow: (row) => row,
+    blankRow: buildEmptyType,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: CLEAN_KEY_LISTS.ingredientTypes.seed,
+  });
 
   //region updates
-  /**
-   * Inserts a blank type at a position and selects it.
-   * @param {number} index Where the new type should sit.
-   */
-  const handleAddType = (index: number) =>
-  {
-    const updated = [ ...types ];
-    updated.splice(index, 0, buildEmptyType());
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Copies the selected type to a position and selects the copy.
-   * @param {number} index Where the copy should sit.
-   */
-  const handleCloneType = (index: number) =>
-  {
-    if (selectedType === null)
-    {
-      return;
-    }
-
-    const updated = [ ...types ];
-    updated.splice(index, 0, { ...selectedType });
-
-    onChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Removes a type, leaving the cursor on the row that took its place.
-   * @param {number} index The type to remove.
-   */
-  const handleDeleteType = (index: number) =>
-  {
-    if (types.length === 0)
-    {
-      return;
-    }
-
-    const updated = [ ...types ];
-    updated.splice(index, 1);
-
-    onChange(updated);
-    setSelectedIndex(Math.max(0, Math.min(index, updated.length - 1)));
-  };
-
   /**
    * Applies a partial change to the selected type.
    * @param {Partial<IngredientType>} patch The fields that changed.
@@ -178,21 +108,6 @@ const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
     };
 
     onChange(updated);
-  };
-
-  /**
-   * Updates the key an ingredient's tag is written with.
-   * @param {ChangeEvent<HTMLInputElement>} event The field's change event.
-   */
-  const handleKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
-  {
-    // the tag can only carry letters, digits, and underscores, so anything else is refused as it is typed rather
-    // than accepted here and silently ignored by the game later.
-    const cleaned = event.target.value
-      .replace(/[^\w]/g, '')
-      .toLowerCase();
-
-    patchSelectedType({ key: cleaned });
   };
 
   /**
@@ -225,41 +140,28 @@ const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
 
   //region render
   /**
-   * Renders one row of the type list.
-   * @param {IngredientType} type The type to render.
-   * @param {number} index Its position in the list.
+   * Resolves one row of the type list, with the type's own icon.
+   * @param {number} index The row being drawn.
+   * @returns {VirtualizedSidebarRow} The row.
    */
-  const renderListItem = (
-    type: IngredientType,
-    index: number
-  ) =>
+  const getRow = (index: number): VirtualizedSidebarRow =>
   {
-    // an unnamed row still needs to be findable, or a freshly added type looks like it never arrived.
+    const type = types[ index ];
+    if (type === undefined)
+    {
+      return { type: 'spacer' };
+    }
+
+    // an unnamed row still needs to be findable, or a type with its key cleared looks like it never arrived.
     const label = type.key.length > 0
       ? `${type.key}: ${type.name}`
       : '(unnamed)';
 
-    return (
-      <ListItem
-        key={index}
-        dense
-        disableGutters
-      >
-        <ListItemButton
-          onClick={() => handleListItemOnClickEvent(index)}
-          selected={selectedIndex === index}
-        >
-          <ListItemIcon>
-            {(selectedIndex === index)
-              ? <Restaurant color={'secondary'}/>
-              : <LocalDining color={'info'}/>}
-          </ListItemIcon>
-          <EntryText
-            primary={label}
-            disableTypography/>
-        </ListItemButton>
-      </ListItem>
-    );
+    return {
+      type: 'item',
+      label,
+      iconIndex: type.iconIndex,
+    };
   };
   //endregion render
 
@@ -272,17 +174,21 @@ const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
             an unbounded list pushes the editor below the fold - so picking something near the bottom meant scrolling
             back up to see what you had picked.
           */}
-          <Box
-            onContextMenu={handleListContextMenu}
-            sx={{
-              cursor: 'context-menu',
-              maxHeight: '70vh',
-              overflowY: 'auto',
-            }}
-          >
-            <List dense>
-              {types.map((type, index) => renderListItem(type, index))}
-            </List>
+          <Box sx={{ height: '70vh', display: 'flex', flexDirection: 'column' }}>
+            <VirtualizedSidebarList
+              itemCount={types.length}
+              itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+              listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+              labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+              selectedIndex={selectedIndex}
+              getRow={getRow}
+              onSelectIndex={setSelectedIndex}
+              listWrapperRef={listWrapperRef}
+              fillContainer
+              searchable
+              searchLabel={'Search types'}
+              rowTools={rowTools}
+            />
           </Box>
         </BoardSectionCard>
       </Grid>
@@ -301,24 +207,16 @@ const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
             <BoardSectionCard title={'Ingredient Type'}>
               <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                 <Grid size={6}>
-                  <TextField
-                    required
-                    variant={'outlined'}
-                    label={'Key'}
+                  {/*
+                    the tag can only carry letters, digits, and underscores, so anything else is refused as it is
+                    typed rather than accepted here and silently ignored by the game later.
+                  */}
+                  <KeyTextField
                     value={selectedType.key}
-                    onChange={handleKeyOnChangeEvent}
-                    size={'small'}
-                    fullWidth
+                    onChange={(key) => patchSelectedType({ key })}
+                    normalize={CLEAN_KEY_LISTS.ingredientTypes.normalize}
+                    takenKeys={RowIdentities.otherKeys(TYPE_IDENTITY, types, selectedIndex)}
                     helperText={'Letters, numbers, and underscores.'}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position={'start'}>
-                            <Key/>
-                          </InputAdornment>
-                        ),
-                      },
-                    }}
                   />
                 </Grid>
 
@@ -360,70 +258,13 @@ const IngredientTypesTab = ({ types, onChange }: IngredientTypesTabProps) =>
           : (
             <BoardEmptyState
               icon={<LocalDining sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-              message={'Select an ingredient type from the list, or right-click to add one.'}
+              message={'Select an ingredient type from the list, or add one with the button under it.'}
             />
           )}
       </Grid>
     </Grid>
 
-    <Menu
-      open={contextMenu !== null}
-      onClose={handleContextMenuOnCloseEvent}
-      anchorReference={'anchorPosition'}
-      anchorPosition={contextMenu !== null
-        ? {
-          top: contextMenu.mouseY,
-          left: contextMenu.mouseX
-        }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddType(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleAddType(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneType(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneType(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-
-      <MenuItem dense onClick={() =>
-      {
-        handleDeleteType(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Remove/></ListItemIcon>
-        <Typography>Remove Selected</Typography>
-      </MenuItem>
-    </Menu>
+    <BoardNotice notice={notice} onClose={close}/>
   </>;
 };
 

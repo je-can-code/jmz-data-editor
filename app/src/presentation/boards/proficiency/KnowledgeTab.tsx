@@ -1,35 +1,36 @@
-import { type ChangeEvent, type MouseEvent, useState } from 'react';
+import { type ChangeEvent, useRef, useState } from 'react';
 import {
   Box,
   Checkbox,
-  Divider,
   Grid,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
   ListItemText,
-  Menu,
   MenuItem,
   Select,
-  styled,
   TextField,
   Typography,
 } from '@mui/material';
-import { Add, ContentCopy, Key, Psychology, Remove, School } from '@mui/icons-material';
+import { Psychology } from '@mui/icons-material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
 import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import {
+  VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH,
+  VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
+  VirtualizedSidebarList,
+} from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import { IconIndexField } from '@presentation/components/icons/IconIndexField.tsx';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 import { SystemService } from '@services/SystemService.ts';
 
 import KnowledgeTag = Proficiency.KnowledgeTag;
 import SkillTypeMapping = Proficiency.SkillTypeMapping;
-
-// matches the monospaced list rows the other boards use, so keys line up while scanning.
-const EntryText = styled(ListItemText)`
-  font-family: monospace;
-`;
 
 /**
  * The properties required to author what knowledge exists and where it comes from.
@@ -37,13 +38,20 @@ const EntryText = styled(ListItemText)`
 type KnowledgeTabProps = {
   /** The kinds of knowledge as they currently stand. */
   tags: KnowledgeTag[];
-  /** Called with the full replacement list whenever a kind changes. */
+  /** Called with the full replacement list whenever a field of a kind changes. */
   onTagsChange: (updated: KnowledgeTag[]) => void;
+  /** Rewrites the kinds through an updater run against the list as it stands; the list tools write this way. */
+  onTagsEdit: (update: (current: KnowledgeTag[]) => KnowledgeTag[]) => void;
   /** Which kinds each skill type produces, keyed by skill type id. */
   mapping: SkillTypeMapping;
   /** Called with the full replacement mapping whenever it changes. */
   onMappingChange: (updated: SkillTypeMapping) => void;
 };
+
+/**
+ * How the list tools know a kind of knowledge: by its key.
+ */
+const TAG_IDENTITY = keyedByKey<KnowledgeTag>();
 
 /**
  * Builds a blank kind of knowledge, ready to be named.
@@ -71,106 +79,35 @@ const buildEmptyTag = (): KnowledgeTag =>
  * added later stays silent until somebody says otherwise.
  * @param {KnowledgeTabProps} props The tags, the mapping, and their change handlers.
  */
-const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: KnowledgeTabProps) =>
+const KnowledgeTab = ({ tags, onTagsChange, onTagsEdit, mapping, onMappingChange }: KnowledgeTabProps) =>
 {
   //region state
   const [ selectedIndex, setSelectedIndex ] = useState<number>(0);
-  const [ contextMenu, setContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
   //endregion state
 
   // the selection is held as an index so that adding and removing rows keeps the cursor somewhere sensible.
   const selectedTag = tags[ selectedIndex ] ?? null;
 
-  //region actions
-  /**
-   * Selects a kind of knowledge for editing.
-   * @param {number} index The index of the tag that was clicked.
-   */
-  const handleListItemOnClickEvent = (index: number) =>
-  {
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Opens the list's context menu where the pointer is.
-   * @param {MouseEvent} event The originating right-click.
-   */
-  const handleListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const next = contextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setContextMenu(next);
-  };
-
-  /**
-   * Closes the list's context menu.
-   */
-  const handleContextMenuOnCloseEvent = () =>
-  {
-    setContextMenu(null);
-  };
-  //endregion actions
+  // add, clone, delete, move, copy and paste kinds of knowledge; a new kind's key is minted clean, so it reads as typed.
+  const rowTools = useListRows<KnowledgeTag, KnowledgeTag>({
+    listId: `${ConfigFilenames.Proficiency}#knowledgeTags`,
+    listLabel: 'Kinds of knowledge',
+    identity: TAG_IDENTITY,
+    rows: tags,
+    edit: onTagsEdit,
+    toRow: (tag) => tag,
+    fromRow: (row) => row,
+    blankRow: buildEmptyTag,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: CLEAN_KEY_LISTS.knowledge.seed,
+  });
 
   //region updates
-  /**
-   * Inserts a blank kind of knowledge at a position and selects it.
-   * @param {number} index Where the new tag should sit.
-   */
-  const handleAddTag = (index: number) =>
-  {
-    const updated = [ ...tags ];
-    updated.splice(index, 0, buildEmptyTag());
-
-    onTagsChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Copies the selected kind of knowledge to a position and selects the copy.
-   * @param {number} index Where the copy should sit.
-   */
-  const handleCloneTag = (index: number) =>
-  {
-    if (selectedTag === null)
-    {
-      return;
-    }
-
-    const updated = [ ...tags ];
-    updated.splice(index, 0, { ...selectedTag });
-
-    onTagsChange(updated);
-    setSelectedIndex(index);
-  };
-
-  /**
-   * Removes a kind of knowledge, leaving the cursor on the row that took its place.
-   * @param {number} index The tag to remove.
-   */
-  const handleDeleteTag = (index: number) =>
-  {
-    if (tags.length === 0)
-    {
-      return;
-    }
-
-    const updated = [ ...tags ];
-    updated.splice(index, 1);
-
-    onTagsChange(updated);
-    setSelectedIndex(Math.max(0, Math.min(index, updated.length - 1)));
-  };
-
   /**
    * Applies a partial change to the selected kind of knowledge.
    * @param {Partial<KnowledgeTag>} patch The fields that changed.
@@ -189,21 +126,6 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
     };
 
     onTagsChange(updated);
-  };
-
-  /**
-   * Updates the key everything else refers to this kind of knowledge by.
-   * @param {ChangeEvent<HTMLInputElement>} event The field's change event.
-   */
-  const handleKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
-  {
-    // the key can only carry letters, digits, and underscores, so anything else is refused as it is
-    // typed rather than accepted here and rejected by the game at boot.
-    const cleaned = event.target.value
-      .replace(/[^\w]/g, '')
-      .toLowerCase();
-
-    patchSelectedTag({ key: cleaned });
   };
 
   /**
@@ -259,41 +181,28 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
 
   //region render
   /**
-   * Renders one row of the tag list.
-   * @param {KnowledgeTag} tag The tag to render.
-   * @param {number} index Its position in the list.
+   * Resolves one row of the tag list, with the kind's own icon.
+   * @param {number} index The row being drawn.
+   * @returns {VirtualizedSidebarRow} The row.
    */
-  const renderListItem = (
-    tag: KnowledgeTag,
-    index: number
-  ) =>
+  const getRow = (index: number): VirtualizedSidebarRow =>
   {
-    // an unnamed row still needs to be findable, or a freshly added tag looks like it never arrived.
+    const tag = tags[ index ];
+    if (tag === undefined)
+    {
+      return { type: 'spacer' };
+    }
+
+    // an unnamed row still needs to be findable, or a kind with its key cleared looks like it never arrived.
     const label = tag.key.length > 0
       ? `${tag.key}: ${tag.name}`
       : '(unnamed)';
 
-    return (
-      <ListItem
-        key={index}
-        dense
-        disableGutters
-      >
-        <ListItemButton
-          onClick={() => handleListItemOnClickEvent(index)}
-          selected={selectedIndex === index}
-        >
-          <ListItemIcon>
-            {(selectedIndex === index)
-              ? <School color={'secondary'}/>
-              : <Psychology color={'info'}/>}
-          </ListItemIcon>
-          <EntryText
-            primary={label}
-            disableTypography/>
-        </ListItemButton>
-      </ListItem>
-    );
+    return {
+      type: 'item',
+      label,
+      iconIndex: tag.iconIndex,
+    };
   };
 
   /**
@@ -341,17 +250,19 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
     <Grid container rowSpacing={2} columnSpacing={2} sx={{ height: '100%' }}>
       <Grid size={4}>
         <BoardSectionCard title={'Kinds of Knowledge'} density={'compact'}>
-          <Box
-            onContextMenu={handleListContextMenu}
-            sx={{
-              cursor: 'context-menu',
-              maxHeight: '35vh',
-              overflowY: 'auto',
-            }}
-          >
-            <List dense>
-              {tags.map((tag, index) => renderListItem(tag, index))}
-            </List>
+          <Box sx={{ height: '35vh', display: 'flex', flexDirection: 'column' }}>
+            <VirtualizedSidebarList
+              itemCount={tags.length}
+              itemSize={VIRTUALIZED_SIDEBAR_DEFAULT_ITEM_SIZE}
+              listHeight={VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT}
+              labelMinCh={VIRTUALIZED_SIDEBAR_DEFAULT_LABEL_MIN_CH}
+              selectedIndex={selectedIndex}
+              getRow={getRow}
+              onSelectIndex={setSelectedIndex}
+              listWrapperRef={listWrapperRef}
+              fillContainer
+              rowTools={rowTools}
+            />
           </Box>
         </BoardSectionCard>
       </Grid>
@@ -369,24 +280,16 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
             <BoardSectionCard title={'Knowledge'}>
               <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                 <Grid size={6}>
-                  <TextField
-                    required
-                    variant={'outlined'}
-                    label={'Key'}
+                  {/*
+                    the key can only carry letters, digits, and underscores, so anything else is refused as it is
+                    typed rather than accepted here and rejected by the game at boot.
+                  */}
+                  <KeyTextField
                     value={selectedTag.key}
-                    onChange={handleKeyOnChangeEvent}
-                    size={'small'}
-                    fullWidth
+                    onChange={(key) => patchSelectedTag({ key })}
+                    normalize={CLEAN_KEY_LISTS.knowledge.normalize}
+                    takenKeys={RowIdentities.otherKeys(TAG_IDENTITY, tags, selectedIndex)}
                     helperText={'Letters, numbers, and underscores.'}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position={'start'}>
-                            <Key/>
-                          </InputAdornment>
-                        ),
-                      },
-                    }}
                   />
                 </Grid>
 
@@ -428,7 +331,7 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
           : (
             <BoardEmptyState
               icon={<Psychology sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-              message={'Select a kind of knowledge from the list, or right-click to add one.'}
+              message={'Select a kind of knowledge from the list, or add one with the button under it.'}
             />
           )}
       </Grid>
@@ -447,55 +350,7 @@ const KnowledgeTab = ({ tags, onTagsChange, mapping, onMappingChange }: Knowledg
       </Grid>
     </Grid>
 
-    <Menu
-      open={contextMenu !== null}
-      onClose={handleContextMenuOnCloseEvent}
-      anchorReference={'anchorPosition'}
-      anchorPosition={contextMenu !== null
-        ? {
-          top: contextMenu.mouseY,
-          left: contextMenu.mouseX
-        }
-        : undefined}
-    >
-      <MenuItem onClick={() =>
-      {
-        handleAddTag(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new above</Typography>
-      </MenuItem>
-
-      <MenuItem onClick={() =>
-      {
-        handleAddTag(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Add/></ListItemIcon>
-        <Typography>Add new below</Typography>
-      </MenuItem>
-
-      <Divider/>
-
-      <MenuItem onClick={() =>
-      {
-        handleCloneTag(selectedIndex + 1);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><ContentCopy/></ListItemIcon>
-        <Typography>Clone below</Typography>
-      </MenuItem>
-
-      <MenuItem dense onClick={() =>
-      {
-        handleDeleteTag(selectedIndex);
-        handleContextMenuOnCloseEvent();
-      }}>
-        <ListItemIcon><Remove/></ListItemIcon>
-        <Typography>Remove Selected</Typography>
-      </MenuItem>
-    </Menu>
+    <BoardNotice notice={notice} onClose={close}/>
   </>;
 };
 

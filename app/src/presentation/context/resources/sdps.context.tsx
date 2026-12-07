@@ -3,6 +3,7 @@ import { useProjectPath } from "@presentation/context/project-path.context.tsx";
 import { useFileBackedState } from "@presentation/hooks/useFileBackedState.ts";
 import { executeLoad, executeSave } from "@services/DataService.ts";
 import ConfigFilenames from "@core/enums/ConfigFilenames.ts";
+import { listEditor } from "@presentation/context/resources/factories/composite-config.factory.tsx";
 import {
   normalizeSdpConfigurationFromDisk,
   serializeSdpConfigurationForDisk,
@@ -202,6 +203,12 @@ export function useSdps()
     setSdps,
     setSubgroups,
     setFamilies,
+
+    // updater-form writers, which the list tools write through
+    editSdps: listEditor(setConfig, "sdps"),
+    editSubgroups: listEditor(setConfig, "subgroups"),
+    editFamilies: listEditor(setConfig, "families"),
+
     save: saveAll,
     savePanels,
     reload,

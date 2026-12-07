@@ -1,6 +1,5 @@
 import React, {
   ChangeEvent,
-  MouseEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -13,17 +12,13 @@ import {
   Box,
   Checkbox,
   Chip,
-  Divider,
   FormControlLabel,
   Grid,
-  InputAdornment,
   List,
   ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Menu,
-  MenuItem,
   Snackbar,
   Stack,
   Switch,
@@ -33,15 +28,12 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  Add,
   Construction,
-  ContentCopy,
   DonutLarge,
   DonutSmall,
-  Key,
+  DoubleArrow,
   Lock,
   LockOpen,
-  Remove,
   Visibility,
   VisibilityOff,
 } from '@mui/icons-material';
@@ -80,6 +72,14 @@ import {
   VIRTUALIZED_SIDEBAR_DEFAULT_LIST_HEIGHT,
 } from '@presentation/components/board/VirtualizedSidebarList.tsx';
 import type { VirtualizedSidebarRow } from '@presentation/components/board/VirtualizedSidebarList.tsx';
+import { RowToolsBar, SELF_DRAWN_ROWS_STYLE } from '@presentation/components/board/RowToolsBar.tsx';
+import { RowToolsMenu } from '@presentation/components/board/RowToolsMenu.tsx';
+import { dragRowSx, RowGrip } from '@presentation/components/board/RowGrip.tsx';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import { useRowDrag } from '@presentation/hooks/useRowDrag.ts';
+import { useRowRevisionEffect } from '@presentation/hooks/useRowRevisionEffect.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';import { RowSelector } from '@services/rows/RowSelector.ts';
+import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
 import Configuration = Crafting.Configuration;
 import Recipe = Crafting.Recipe;
 import Category = Crafting.Category;
@@ -88,6 +88,54 @@ import CraftingComponent = Crafting.CraftingComponent;
 const EntryText = styled(ListItemText)`
   font-family: monospace;
 `;
+
+/**
+ * How the list tools know a recipe, and a category: each by its key.
+ */
+const RECIPE_IDENTITY = keyedByKey<Recipe>();
+const CATEGORY_IDENTITY = keyedByKey<Category>();
+
+/**
+ * The content of a brand-new recipe, before the list tools give it its key: unnamed, with the automatic icon,
+ * masked until crafted, locked, and empty.
+ * @returns {Recipe} The recipe.
+ */
+const buildNewRecipe = (): Recipe =>
+{
+  return {
+    key: 'newRecipe',
+    name: '',
+    description: '',
+    iconIndex: -1,
+    maskedUntilCrafted: true,
+    unlockedByDefault: false,
+    categoryKeys: [],
+    ingredients: [],
+    tools: [],
+    outputs: [],
+
+    // a new recipe is untiered and not for sale until somebody prices it. now that no field on Recipe
+    // is optional, `as Recipe` refuses a literal that forgets one - so this object is checked rather
+    // than merely asserted.
+    cost: [],
+    tier: 0
+  } as Recipe;
+};
+
+/**
+ * The content of a brand-new category, before the list tools give it its key.
+ * @returns {Category} The category.
+ */
+const buildNewCategory = (): Category =>
+{
+  return {
+    key: 'newCategory',
+    name: 'best category',
+    description: 'fill in with some description about the category.',
+    iconIndex: -1,
+    unlockedByDefault: false,
+  } as Category;
+};
 
 const craftingBoardListColumnWidth = virtualizedSidebarColumnWidth(
   VIRTUALIZED_SIDEBAR_DEFAULT_ICON_ROW_PX,
@@ -193,6 +241,10 @@ const CraftingBoard = () =>
     setCategories,
     setIngredientTypes,
     setProfessions,
+    editRecipes,
+    editCategories,
+    editIngredientTypes,
+    editProfessions,
     save,
     reload,
     loading,
@@ -211,6 +263,7 @@ const CraftingBoard = () =>
 
   const listRef = useRef<FixedSizeList>(null);
   const listWrapperRef = useRef<HTMLDivElement>(null);
+  const categoryListWrapperRef = useRef<HTMLDivElement>(null);
 
   //region state
   const [ tabIndex, setTabIndex ] = useState(0);
@@ -230,15 +283,6 @@ const CraftingBoard = () =>
   const [ snackMessage, setSnackMessage ] = useState<string>('');
   const [ snackSeverity, setSnackSeverity ] = useState<MuiSnackbarSeverity>(MuiSnackbarSeverity.Info);
   const [ snackVariant, setSnackVariant ] = useState<MuiSnackbarVariant>(MuiSnackbarVariant.Filled);
-
-  const [ recipeListContextMenu, setRecipeListContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
-  const [ categoryListContextMenu, setCategoryListContextMenu ] = useState<{
-    mouseX: number;
-    mouseY: number;
-  } | null>(null);
   //endregion state
 
   const recipeFirstOutput = useMemo(
@@ -297,37 +341,80 @@ const CraftingBoard = () =>
   {
     setSelectedRecipeIndex(index);
 
-    if (recipes.length > 0)
+    // -1 is an emptied list, which shows nothing; the copy and every list mirrored from it are cleared with it, or
+    // the next edit would write a deleted recipe back.
+    const recipe = index < 0
+      ? undefined
+      : recipes[ index ];
+    if (recipe === undefined)
     {
-      const recipe = recipes.at(index) as Recipe;
-      setSelectedRecipe(recipe);
-      setApplicableCategories(recipe.categoryKeys);
-      setCurrentIngredients(recipe.ingredients);
-      setCurrentTools(recipe.tools);
-      setCurrentOutputs(recipe.outputs);
-
-      // a recipe authored before recipes could be bought carries no cost at all, which reads as
-      // "not for sale" rather than as free.
-      setCurrentCost(recipe.cost ?? []);
+      setSelectedRecipe(null);
+      setApplicableCategories([]);
+      setCurrentIngredients([]);
+      setCurrentTools([]);
+      setCurrentOutputs([]);
+      setCurrentCost([]);
+      return;
     }
+
+    setSelectedRecipe(recipe);
+    setApplicableCategories(recipe.categoryKeys);
+    setCurrentIngredients(recipe.ingredients);
+    setCurrentTools(recipe.tools);
+    setCurrentOutputs(recipe.outputs);
+
+    // a recipe authored before recipes could be bought carries no cost at all, which reads as
+    // "not for sale" rather than as free.
+    setCurrentCost(recipe.cost ?? []);
   }, [ recipes ]);
 
+  // add, clone, delete, move, copy and paste recipes, with the selected recipe kept in the address bar. a clone
+  // copies the whole recipe, tier and all.
+  const recipeTools = useListRows<Recipe, Recipe>({
+    listId: `${ConfigFilenames.Crafting}#recipes`,
+    listLabel: 'Recipes',
+    identity: RECIPE_IDENTITY,
+    rows: recipes,
+    edit: editRecipes,
+    toRow: (recipe) => recipe,
+    fromRow: (row) => row,
+    blankRow: buildNewRecipe,
+    selectedIndex: selectedRecipeIndex,
+    onSelectIndex: handleRecipeListItemOnClickEvent,
+    listWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newRecipe',
+    urlParam: 'recipeKey',
+  });
+
+  // a clear, paste or structural edit replaced recipes under the selection, so show the recipe as it now stands.
+  useRowRevisionEffect(recipeTools.rowRevision, () => handleRecipeListItemOnClickEvent(selectedRecipeIndex));
+
+  const linkedRecipeIndex = recipeTools.linkedIndex;
+
   /**
-   * When crafting data is ready and nothing is selected yet, open the first recipe (SDP-style).
+   * When crafting data is ready and no recipe is shown- on load, or after a reload cleared it- open the selected
+   * recipe, unless a link is about to pick another, which the list tools select instead.
    */
   useEffect(() =>
   {
-    if (loading || recipes.length === 0 || selectedRecipe !== null)
+    if (loading || selectedRecipe !== null)
     {
       return;
     }
 
-    handleRecipeListItemOnClickEvent(0);
+    const index = RowSelector.ownPick(recipes.length, selectedRecipeIndex, linkedRecipeIndex);
+    if (index === -1)
+    {
+      return;
+    }
+
+    handleRecipeListItemOnClickEvent(index);
     requestAnimationFrame(() =>
     {
-      listRef.current?.scrollToItem(0, 'start');
+      listRef.current?.scrollToItem(index, 'start');
     });
-  }, [ loading, recipes, selectedRecipe, handleRecipeListItemOnClickEvent ]);
+  }, [ loading, recipes, selectedRecipe, handleRecipeListItemOnClickEvent, linkedRecipeIndex, selectedRecipeIndex ]);
 
   /**
    * Clamps the category selection index and syncs the form whenever categories change.
@@ -348,53 +435,38 @@ const CraftingBoard = () =>
     setSelectedCategory(categories[ idx ]);
   }, [ categories, loading, selectedCategoryIndex ]);
 
-  const handleRecipeListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const newContextMenuState = recipeListContextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setRecipeListContextMenu(newContextMenuState);
-  };
-
-  const handleRecipeListContextMenuOnCloseEvent = () =>
-  {
-    setRecipeListContextMenu(null);
-  };
-
   const handleCategoryListItemOnClickEvent = (index: number) =>
   {
     setSelectedCategoryIndex(index);
 
-    if (categories.length > 0)
-    {
-      setSelectedCategory(categories[ index ]);
-    }
+    // -1 is an emptied list, which shows nothing.
+    setSelectedCategory(index < 0
+      ? null
+      : categories[ index ] ?? null);
   };
 
-  const handleCategoryListContextMenu = (event: MouseEvent) =>
-  {
-    event.preventDefault();
-
-    const newContextMenuState = categoryListContextMenu === null
-      ? {
-        mouseX: event.clientX + 2,
-        mouseY: event.clientY - 6,
-      }
-      : null;
-
-    setCategoryListContextMenu(newContextMenuState);
-  };
-
-  const handleCategoryListContextMenuOnCloseEvent = () =>
-  {
-    setCategoryListContextMenu(null);
-  };
+  // add, clone, delete, move, copy and paste categories. the categories list draws itself, so it mounts the tools'
+  // bar and menu on its own.
+  const categoryTools = useListRows<Category, Category>({
+    listId: `${ConfigFilenames.Crafting}#categories`,
+    listLabel: 'Crafting categories',
+    identity: CATEGORY_IDENTITY,
+    rows: categories,
+    edit: editCategories,
+    toRow: (category) => category,
+    fromRow: (row) => row,
+    blankRow: buildNewCategory,
+    selectedIndex: selectedCategoryIndex,
+    onSelectIndex: handleCategoryListItemOnClickEvent,
+    listWrapperRef: categoryListWrapperRef,
+    notify: handleSnack,
+    addSeed: 'newCategory',
+  });
+  const categoryDrag = useRowDrag({
+    rowTools: categoryTools,
+    rowCount: categories.length,
+    listElement: () => categoryListWrapperRef.current,
+  });
   //endregion actions
 
   //region updates
@@ -492,9 +564,9 @@ const CraftingBoard = () =>
     patchSelectedRecipe({ tier: Number.isNaN(parsed) ? 0 : parsed });
   };
 
-  const handleCategoryKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
+  const handleCategoryKeyOnChangeEvent = (input: string) =>
   {
-    patchSelectedCategory({ key: event.target.value });
+    patchSelectedCategory({ key: input });
   };
 
   const handleCategoryNameOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
@@ -564,142 +636,6 @@ const CraftingBoard = () =>
     }
   };
 
-  const handleAddNewRecipe = (index: number) =>
-  {
-    const newRecipe = {
-      key: 'NEW-RECIPE',
-      name: '',
-      description: '',
-      iconIndex: -1,
-      maskedUntilCrafted: true,
-      unlockedByDefault: false,
-      categoryKeys: [],
-      ingredients: [],
-      tools: [],
-      outputs: [],
-
-      // a new recipe is untiered and not for sale until somebody prices it. now that no field on Recipe
-      // is optional, `as Recipe` refuses a literal that forgets one - so this object is checked rather
-      // than merely asserted.
-      cost: [],
-      tier: 0
-    } as Recipe;
-
-    applyRecipes(recipes.toSpliced(index, 0, newRecipe));
-  };
-
-  const handleCloneRecipe = (index: number) =>
-  {
-    if (selectedRecipe === null)
-    {
-      return;
-    }
-
-    const clonedKeys = selectedRecipe.categoryKeys.toSpliced(0, 0);
-    const clonedIngredients = selectedRecipe.ingredients.toSpliced(0, 0);
-    const clonedTools = selectedRecipe.tools.toSpliced(0, 0);
-    const clonedOutputs = selectedRecipe.outputs.toSpliced(0, 0);
-    const clonedCost = (selectedRecipe.cost ?? []).toSpliced(0, 0);
-
-    const clonedRecipe = {
-      key: `${selectedRecipe.key}-COPY`,
-      name: selectedRecipe.name,
-      description: selectedRecipe.description,
-      iconIndex: selectedRecipe.iconIndex,
-      maskedUntilCrafted: selectedRecipe.maskedUntilCrafted,
-      unlockedByDefault: selectedRecipe.unlockedByDefault,
-      categoryKeys: clonedKeys,
-      ingredients: clonedIngredients,
-      tools: clonedTools,
-      outputs: clonedOutputs,
-      cost: clonedCost
-    } as Recipe;
-
-    applyRecipes(recipes.toSpliced(index, 0, clonedRecipe));
-  };
-
-  const handleDeleteRecipe = (index: number) =>
-  {
-    if (selectedRecipe === null)
-    {
-      return;
-    }
-
-    const nextRecipes = recipes.toSpliced(index, 1);
-    applyRecipes(nextRecipes);
-
-    if (nextRecipes.length === 0)
-    {
-      setSelectedRecipe(null);
-      setSelectedRecipeIndex(0);
-      setApplicableCategories([]);
-      setCurrentIngredients([]);
-      setCurrentTools([]);
-      setCurrentOutputs([]);
-      return;
-    }
-
-    const nextIndex = Math.min(index, nextRecipes.length - 1);
-    handleRecipeListItemOnClickEvent(nextIndex);
-    requestAnimationFrame(() =>
-    {
-      listRef.current?.scrollToItem(nextIndex, 'smart');
-    });
-  };
-
-  const handleAddCategory = (index: number) =>
-  {
-    const newCategory = {
-      key: 'NEW-CATEGORY',
-      name: 'best category',
-      description: 'fill in with some description about the category.',
-      iconIndex: -1,
-      unlockedByDefault: false,
-    } as Category;
-
-    applyCategories(categories.toSpliced(index, 0, newCategory));
-  };
-
-  const handleCloneCategory = (index: number) =>
-  {
-    if (selectedCategory === null)
-    {
-      return;
-    }
-
-    const clonedCategory = {
-      key: `${selectedCategory.key}-COPY`,
-      name: selectedCategory.name,
-      description: selectedCategory.description,
-      iconIndex: selectedCategory.iconIndex,
-      unlockedByDefault: selectedCategory.unlockedByDefault,
-    } as Category;
-
-    applyCategories(categories.toSpliced(index, 0, clonedCategory));
-  };
-
-  const handleDeleteCategory = (index: number) =>
-  {
-    if (selectedCategory === null)
-    {
-      return;
-    }
-
-    const nextCategories = categories.toSpliced(index, 1);
-    applyCategories(nextCategories);
-
-    if (nextCategories.length === 0)
-    {
-      setSelectedCategory(null);
-      setSelectedCategoryIndex(0);
-      return;
-    }
-
-    const nextIndex = Math.min(index, nextCategories.length - 1);
-    setSelectedCategoryIndex(nextIndex);
-    setSelectedCategory(nextCategories[ nextIndex ]);
-  };
-
   const handleReloadButtonOnClickEvent = async () =>
   {
     await reload();
@@ -736,6 +672,28 @@ const CraftingBoard = () =>
     };
   }, [ recipes, itemsById, weaponsById, armorsById ]);
 
+  /**
+   * Picks the marker for one category row: the shown category, another row of a Shift-click run, or any other row.
+   * @param {number} index The row.
+   * @returns {React.JSX.Element} The marker.
+   */
+  const renderCategoryListIcon = (index: number) =>
+  {
+    // mark the category the editor is showing.
+    if (selectedCategoryIndex === index)
+    {
+      return <DonutSmall color={'secondary'}/>;
+    }
+
+    // mark the other rows of a run, which a copy takes along with it, the way every list marks them.
+    if (categoryTools.isSelected(index))
+    {
+      return <DoubleArrow/>;
+    }
+
+    return <DonutLarge color={'info'}/>;
+  };
+
   const renderCategoryListItem = (
     category: Category,
     index: number
@@ -746,15 +704,22 @@ const CraftingBoard = () =>
         key={index}
         dense
         disableGutters
+        data-row-index={index}
       >
         <ListItemButton
-          onClick={() => handleCategoryListItemOnClickEvent(index)}
-          selected={selectedCategoryIndex === index}
+          onMouseDown={(event) =>
+          {
+            // keep keyboard focus on the list, so Del, the arrows and the copy keys keep working.
+            event.preventDefault();
+          }}
+          onClick={(event) => categoryTools.onRowClick(index, event)}
+          onContextMenu={(event) => categoryTools.onRowContextMenu(index, event)}
+          selected={categoryTools.isSelected(index)}
+          sx={dragRowSx(categoryDrag, index, categories.length)}
         >
+          <RowGrip {...categoryDrag.gripProps(index)}/>
           <ListItemIcon>
-            {(selectedCategoryIndex === index)
-              ? <DonutSmall color={'secondary'}/>
-              : <DonutLarge color={'info'}/>}
+            {renderCategoryListIcon(index)}
           </ListItemIcon>
           <EntryText
             primary={`${category.key}: ${category.name}`}
@@ -808,7 +773,7 @@ const CraftingBoard = () =>
       return (
         <BoardEmptyState
           icon={<Construction sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-          message={'Select a recipe from the list, or right-click the list to add one.'}
+          message={'Select a recipe from the list, or add one with the button under it.'}
         />
       );
     }
@@ -821,6 +786,7 @@ const CraftingBoard = () =>
               <KeyTextField
                 value={selectedRecipe.key}
                 onChange={handleRecipeKeyOnChangeEvent}
+                takenKeys={RowIdentities.otherKeys(RECIPE_IDENTITY, recipes, selectedRecipeIndex)}
               />
             </Grid>
 
@@ -1025,10 +991,10 @@ const CraftingBoard = () =>
           {
             handleRecipeListItemOnClickEvent(index);
           }}
-          onContextMenu={handleRecipeListContextMenu}
           listWrapperRef={listWrapperRef}
           searchable
           searchLabel={'Search recipes'}
+          rowTools={recipeTools}
         />
       }
     >
@@ -1047,11 +1013,19 @@ const CraftingBoard = () =>
         <Grid container rowSpacing={2} columnSpacing={2} sx={{ height: '100%' }}>
           <Grid size={4}>
             <BoardSectionCard title={'Categories'} density={'compact'}>
-              <div onContextMenu={handleCategoryListContextMenu} style={{ cursor: 'context-menu' }}>
+              <div
+                ref={categoryListWrapperRef}
+                tabIndex={0}
+                role={'listbox'}
+                onKeyDown={categoryTools.onListKeyDown}
+                style={{ ...SELF_DRAWN_ROWS_STYLE, cursor: 'context-menu' }}
+              >
                 <List dense>
                   {categories.map((category, index) => renderCategoryListItem(category, index))}
                 </List>
               </div>
+              <RowToolsMenu {...categoryTools.menu}/>
+              <RowToolsBar {...categoryTools.bar}/>
             </BoardSectionCard>
           </Grid>
 
@@ -1061,23 +1035,10 @@ const CraftingBoard = () =>
                 <BoardSectionCard title={'Category'}>
                   <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                     <Grid size={6}>
-                      <TextField
-                        required
-                        variant={'outlined'}
-                        label={'Key'}
+                      <KeyTextField
                         value={selectedCategory.key}
                         onChange={handleCategoryKeyOnChangeEvent}
-                        size={'small'}
-                        fullWidth
-                        slotProps={{
-                          input: {
-                            startAdornment: (
-                              <InputAdornment position={'start'}>
-                                <Key/>
-                              </InputAdornment>
-                            ),
-                          },
-                        }}
+                        takenKeys={RowIdentities.otherKeys(CATEGORY_IDENTITY, categories, selectedCategoryIndex)}
                       />
                     </Grid>
 
@@ -1169,7 +1130,7 @@ const CraftingBoard = () =>
               : (
                 <BoardEmptyState
                   icon={<DonutLarge sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-                  message={'Select a category from the list, or right-click to add one.'}
+                  message={'Select a category from the list, or add one with the button under it.'}
                 />
               )}
           </Grid>
@@ -1180,6 +1141,7 @@ const CraftingBoard = () =>
         <IngredientTypesTab
           types={ingredientTypes}
           onChange={applyIngredientTypes}
+          onEdit={editIngredientTypes}
         />
       )}
 
@@ -1187,6 +1149,7 @@ const CraftingBoard = () =>
         <ProfessionsTab
           professions={professions}
           onChange={applyProfessions}
+          onEdit={editProfessions}
         />
       )}
     </EditorBoardSplitLayout>
@@ -1201,124 +1164,6 @@ const CraftingBoard = () =>
           {snackMessage}
         </Alert>
       </Snackbar>
-
-      <Menu
-        open={recipeListContextMenu !== null}
-        onClose={handleRecipeListContextMenuOnCloseEvent}
-        anchorReference={'anchorPosition'}
-        anchorPosition={recipeListContextMenu !== null
-          ? {
-            top: recipeListContextMenu.mouseY,
-            left: recipeListContextMenu.mouseX
-          }
-          : undefined}
-      >
-        <MenuItem onClick={() =>
-        {
-          handleAddNewRecipe(selectedRecipeIndex);
-          handleRecipeListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Add/></ListItemIcon>
-          <Typography>Add new above</Typography>
-        </MenuItem>
-
-        <MenuItem onClick={() =>
-        {
-          handleAddNewRecipe(selectedRecipeIndex + 1);
-          handleRecipeListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Add/></ListItemIcon>
-          <Typography>Add new below</Typography>
-        </MenuItem>
-
-        <Divider/>
-
-        <MenuItem onClick={() =>
-        {
-          handleCloneRecipe(selectedRecipeIndex);
-          handleRecipeListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><ContentCopy/></ListItemIcon>
-          <Typography>Clone above</Typography>
-        </MenuItem>
-
-        <MenuItem onClick={() =>
-        {
-          handleCloneRecipe(selectedRecipeIndex + 1);
-          handleRecipeListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><ContentCopy/></ListItemIcon>
-          <Typography>Clone below</Typography>
-        </MenuItem>
-
-        <MenuItem dense onClick={() =>
-        {
-          handleDeleteRecipe(selectedRecipeIndex);
-          handleRecipeListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Remove/></ListItemIcon>
-          <Typography>Remove Selected</Typography>
-        </MenuItem>
-      </Menu>
-
-      <Menu
-        open={categoryListContextMenu !== null}
-        onClose={handleCategoryListContextMenuOnCloseEvent}
-        anchorReference={'anchorPosition'}
-        anchorPosition={categoryListContextMenu !== null
-          ? {
-            top: categoryListContextMenu.mouseY,
-            left: categoryListContextMenu.mouseX
-          }
-          : undefined}
-      >
-        <MenuItem onClick={() =>
-        {
-          handleAddCategory(selectedCategoryIndex);
-          handleCategoryListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Add/></ListItemIcon>
-          <Typography>Add new above</Typography>
-        </MenuItem>
-
-        <MenuItem onClick={() =>
-        {
-          handleAddCategory(selectedCategoryIndex + 1);
-          handleCategoryListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Add/></ListItemIcon>
-          <Typography>Add new below</Typography>
-        </MenuItem>
-
-        <Divider/>
-
-        <MenuItem onClick={() =>
-        {
-          handleCloneCategory(selectedCategoryIndex);
-          handleCategoryListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><ContentCopy/></ListItemIcon>
-          <Typography>Clone above</Typography>
-        </MenuItem>
-
-        <MenuItem onClick={() =>
-        {
-          handleCloneCategory(selectedCategoryIndex + 1);
-          handleCategoryListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><ContentCopy/></ListItemIcon>
-          <Typography>Clone below</Typography>
-        </MenuItem>
-
-        <MenuItem dense onClick={() =>
-        {
-          handleDeleteCategory(selectedCategoryIndex);
-          handleCategoryListContextMenuOnCloseEvent();
-        }}>
-          <ListItemIcon><Remove/></ListItemIcon>
-          <Typography>Remove Selected</Typography>
-        </MenuItem>
-      </Menu>
   </>;
 };
 

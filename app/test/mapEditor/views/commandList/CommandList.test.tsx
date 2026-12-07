@@ -572,6 +572,63 @@ describe('CommandList', () =>
     });
   });
 
+  it('opens the search from the menu\'s add, and keeps it open once the menu has gone', async () =>
+  {
+    // Arrange: the menu opened on the wait.
+    await renderList();
+    fireEvent.contextMenu(screen.getByText('Wait 30 frames'), { clientX: 5, clientY: 5 });
+
+    // Act.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add a command here' }));
+
+    // Assert: once the menu's closing settles, the search is still there and still holds the keys.
+    await waitFor(() =>
+    {
+      expect(screen.queryByRole('menu'))
+        .toBeNull();
+    });
+    expect(screen.getByRole('textbox', { name: 'Find a command' }))
+      .toHaveFocus();
+  });
+
+  it('gives the keys back to the list when a menu choice closes the menu', async () =>
+  {
+    // Arrange: the menu opened on the wait.
+    const { list } = await renderList();
+    fireEvent.contextMenu(screen.getByText('Wait 30 frames'), { clientX: 5, clientY: 5 });
+
+    // Act.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
+
+    // Assert: the shortcuts work straight away, because the list holds the keys.
+    await waitFor(() =>
+    {
+      expect(screen.queryByRole('menu'))
+        .toBeNull();
+    });
+    expect(list)
+      .toHaveFocus();
+  });
+
+  it('gives the keys back to the list when the menu is dismissed', async () =>
+  {
+    // Arrange: the menu opened on the wait.
+    const { list } = await renderList();
+    fireEvent.contextMenu(screen.getByText('Wait 30 frames'), { clientX: 5, clientY: 5 });
+
+    // Act.
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // Assert.
+    await waitFor(() =>
+    {
+      expect(screen.queryByRole('menu'))
+        .toBeNull();
+    });
+    expect(list)
+      .toHaveFocus();
+  });
+
   it('plays a command\'s sound through the window\'s player', async () =>
   {
     // Arrange.

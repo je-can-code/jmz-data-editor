@@ -1,22 +1,47 @@
-import { type ChangeEvent, useState } from 'react';
+import { type ChangeEvent, useRef, useState } from 'react';
 import {
   Grid,
-  InputAdornment,
   List,
   ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Stack,
   TextField,
 } from '@mui/material';
-import { Add, Delete, Key, LocalDining, Restaurant } from '@mui/icons-material';
-import { Button } from '@mui/material';
-import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import { DoubleArrow, LocalDining, Restaurant } from '@mui/icons-material';
+import KeyTextField from '@components/core/KeyTextField.tsx';
 import { BoardEmptyState } from '@presentation/components/board/BoardEmptyState.tsx';
+import { BoardNotice } from '@presentation/components/board/BoardNotice.tsx';
+import { BoardSectionCard } from '@presentation/components/board/BoardSectionCard.tsx';
+import { RowToolsBar, SELF_DRAWN_ROWS_STYLE } from '@presentation/components/board/RowToolsBar.tsx';
+import { RowToolsMenu } from '@presentation/components/board/RowToolsMenu.tsx';
+import { dragRowSx, RowGrip } from '@presentation/components/board/RowGrip.tsx';
 import { IconIndexField } from '@presentation/components/icons/IconIndexField.tsx';
 import { useJabs } from '@presentation/context/resources/jabs.context.tsx';
+import { useBoardNotice } from '@presentation/hooks/useBoardNotice.ts';
+import { useListRows } from '@presentation/hooks/useListRows.ts';
+import { useRowDrag } from '@presentation/hooks/useRowDrag.ts';
+import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
 import type { JabsFoodTypeDefinition } from '@core/domain/valueObjects/jabs-config.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';import { keyedByLetterKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+
+/**
+ * How the list tools know a food group: by its key, which holds letters alone, so every key they mint does too.
+ */
+const FOOD_GROUP_IDENTITY = keyedByLetterKey<JabsFoodTypeDefinition>();
+
+/**
+ * The content of a brand-new food group, before the list tools give it its key.
+ * @returns {JabsFoodTypeDefinition} The group.
+ */
+const buildEmptyFoodGroup = (): JabsFoodTypeDefinition =>
+{
+  return {
+    key: '',
+    name: '',
+    iconIndex: 0,
+  };
+};
 
 /**
  * The food groups a consumable can belong to.
@@ -33,15 +58,18 @@ const JabsFoodTypesTab = () =>
   } = useJabs();
 
   const [ selectedIndex, setSelectedIndex ] = useState<number>(0);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const { notice, notify, close } = useBoardNotice();
 
   const foodTypes = jabsConfig?.foodTypes ?? [];
   const selectedType = foodTypes[ selectedIndex ] ?? null;
 
   /**
-   * Replaces the whole list, leaving every other block of the config untouched.
-   * @param {JabsFoodTypeDefinition[]} updated The full replacement list.
+   * Rewrites the groups through an updater run against the config as it stands, leaving every other block of the
+   * config untouched.
+   * @param {(current: JabsFoodTypeDefinition[]) => JabsFoodTypeDefinition[]} update Builds the new groups.
    */
-  const applyFoodTypes = (updated: JabsFoodTypeDefinition[]) =>
+  const changeFoodTypes = (update: (current: JabsFoodTypeDefinition[]) => JabsFoodTypeDefinition[]) =>
   {
     setConfig(prev =>
     {
@@ -50,10 +78,32 @@ const JabsFoodTypesTab = () =>
 
       return {
         ...base,
-        foodTypes: updated,
+        foodTypes: update(base.foodTypes ?? []),
       };
     });
   };
+
+  // add, clone, delete, move, copy and paste food groups; their keys are minted in letters, so they read as typed.
+  const rowTools = useListRows<JabsFoodTypeDefinition, JabsFoodTypeDefinition>({
+    listId: `${ConfigFilenames.Jabs}#foodTypes`,
+    listLabel: 'Food groups',
+    identity: FOOD_GROUP_IDENTITY,
+    rows: foodTypes,
+    edit: changeFoodTypes,
+    toRow: (type) => type,
+    fromRow: (row) => row,
+    blankRow: buildEmptyFoodGroup,
+    selectedIndex,
+    onSelectIndex: setSelectedIndex,
+    listWrapperRef,
+    notify,
+    addSeed: CLEAN_KEY_LISTS.foodGroups.seed,
+  });
+  const drag = useRowDrag({
+    rowTools,
+    rowCount: foodTypes.length,
+    listElement: () => listWrapperRef.current,
+  });
 
   /**
    * Applies a partial change to the selected group.
@@ -66,59 +116,12 @@ const JabsFoodTypesTab = () =>
       return;
     }
 
-    applyFoodTypes(foodTypes.map((type, index) => index === selectedIndex
+    changeFoodTypes(current => current.map((type, index) => index === selectedIndex
       ? {
         ...type,
         ...patch,
       }
       : type));
-  };
-
-  /**
-   * Appends a blank group and selects it.
-   */
-  const handleAdd = () =>
-  {
-    applyFoodTypes([
-      ...foodTypes,
-      {
-        key: '',
-        name: '',
-        iconIndex: 0,
-      },
-    ]);
-    setSelectedIndex(foodTypes.length);
-  };
-
-  /**
-   * Removes the selected group.
-   */
-  const handleDelete = () =>
-  {
-    if (selectedType === null)
-    {
-      return;
-    }
-
-    const updated = foodTypes.filter((_, index) => index !== selectedIndex);
-
-    applyFoodTypes(updated);
-    setSelectedIndex(Math.max(0, Math.min(selectedIndex, updated.length - 1)));
-  };
-
-  /**
-   * Updates the key the item tag is written with.
-   * @param {ChangeEvent<HTMLInputElement>} event The field's change event.
-   */
-  const handleKeyOnChangeEvent = (event: ChangeEvent<HTMLInputElement>) =>
-  {
-    // the tag carries letters only, so anything else is refused as it is typed rather than written and then read
-    // back by the game as a shorter key than was intended.
-    const cleaned = event.target.value
-      .replace(/[^a-zA-Z]/g, '')
-      .toLowerCase();
-
-    patchSelected({ key: cleaned });
   };
 
   /**
@@ -139,22 +142,56 @@ const JabsFoodTypesTab = () =>
     patchSelected({ iconIndex: value });
   };
 
+  /**
+   * Picks the marker for one group row: the shown group, another row of a Shift-click run, or any other row.
+   * @param {number} index The row.
+   * @returns {React.JSX.Element} The marker.
+   */
+  const renderListIcon = (index: number) =>
+  {
+    // mark the group the editor is showing.
+    if (selectedIndex === index)
+    {
+      return <Restaurant color={'secondary'}/>;
+    }
+
+    // mark the other rows of a run, which a copy takes along with it, the way every list marks them.
+    if (rowTools.isSelected(index))
+    {
+      return <DoubleArrow/>;
+    }
+
+    return <LocalDining color={'info'}/>;
+  };
+
   return (
     <Grid container rowSpacing={2} columnSpacing={2} sx={{ height: '100%', p: 2 }}>
       <Grid size={4}>
         <BoardSectionCard title={'Food Groups'} density={'compact'}>
-          <Stack spacing={1}>
+          <div
+            ref={listWrapperRef}
+            tabIndex={0}
+            role={'listbox'}
+            onKeyDown={rowTools.onListKeyDown}
+            style={{ ...SELF_DRAWN_ROWS_STYLE, cursor: 'context-menu' }}
+          >
             <List dense>
               {foodTypes.map((type, index) => (
-                <ListItem key={index} dense disableGutters>
+                <ListItem key={index} dense disableGutters data-row-index={index}>
                   <ListItemButton
-                    onClick={() => setSelectedIndex(index)}
-                    selected={selectedIndex === index}
+                    selected={rowTools.isSelected(index)}
+                    onMouseDown={(event) =>
+                    {
+                      // keep keyboard focus on the list, so Del, the arrows and the copy keys keep working.
+                      event.preventDefault();
+                    }}
+                    onClick={(event) => rowTools.onRowClick(index, event)}
+                    onContextMenu={(event) => rowTools.onRowContextMenu(index, event)}
+                    sx={dragRowSx(drag, index, foodTypes.length)}
                   >
+                    <RowGrip {...drag.gripProps(index)}/>
                     <ListItemIcon>
-                      {selectedIndex === index
-                        ? <Restaurant color={'secondary'}/>
-                        : <LocalDining color={'info'}/>}
+                      {renderListIcon(index)}
                     </ListItemIcon>
                     <ListItemText primary={type.name.length > 0
                       ? type.name
@@ -163,22 +200,9 @@ const JabsFoodTypesTab = () =>
                 </ListItem>
               ))}
             </List>
-
-            <Stack direction={'row'} spacing={1}>
-              <Button size={'small'} startIcon={<Add/>} onClick={handleAdd}>
-                Add
-              </Button>
-              <Button
-                size={'small'}
-                color={'error'}
-                startIcon={<Delete/>}
-                onClick={handleDelete}
-                disabled={selectedType === null}
-              >
-                Remove
-              </Button>
-            </Stack>
-          </Stack>
+          </div>
+          <RowToolsMenu {...rowTools.menu}/>
+          <RowToolsBar {...rowTools.bar}/>
         </BoardSectionCard>
       </Grid>
 
@@ -188,24 +212,16 @@ const JabsFoodTypesTab = () =>
             <BoardSectionCard title={'Food Group'}>
               <Grid container rowSpacing={2} columnSpacing={2} alignItems={'flex-start'}>
                 <Grid size={6}>
-                  <TextField
-                    required
-                    variant={'outlined'}
-                    label={'Key'}
+                  {/*
+                    the tag carries letters only, so anything else is refused as it is typed rather than written and
+                    then read back by the game as a shorter key than was intended.
+                  */}
+                  <KeyTextField
                     value={selectedType.key}
-                    onChange={handleKeyOnChangeEvent}
-                    size={'small'}
-                    fullWidth
+                    onChange={(key) => patchSelected({ key })}
+                    normalize={CLEAN_KEY_LISTS.foodGroups.normalize}
+                    takenKeys={RowIdentities.otherKeys(FOOD_GROUP_IDENTITY, foodTypes, selectedIndex)}
                     helperText={'Must match the key on this group\'s states.'}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position={'start'}>
-                            <Key/>
-                          </InputAdornment>
-                        ),
-                      },
-                    }}
                   />
                 </Grid>
 
@@ -232,10 +248,11 @@ const JabsFoodTypesTab = () =>
           : (
             <BoardEmptyState
               icon={<LocalDining sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>}
-              message={'Select a food group from the list, or add one.'}
+              message={'Select a food group from the list, or add one with the button under it.'}
             />
           )}
       </Grid>
+      <BoardNotice notice={notice} onClose={close}/>
     </Grid>
   );
 };

@@ -20,6 +20,36 @@ export type CompositeConfigContextValue<T> = {
 };
 
 /**
+ * Builds the updater-form writer for one list a composite config carries, such as its quests or its recipes. The
+ * update runs against the config as it stands when the write lands, never as some render last drew it, so two writes
+ * in one event each keep the other's work. The list tools write every list this way; a list missing from a hand-edited
+ * file reads as empty, the same as the readers take it.
+ * @param {React.Dispatch<React.SetStateAction<TConfig | null>>} setConfig The config's own setter.
+ * @param {TKey} field The list's field on the config.
+ * @returns {(update: (current: NonNullable<TConfig[TKey]>) => NonNullable<TConfig[TKey]>) => void} The list's writer.
+ */
+export function listEditor<TConfig extends object, TKey extends keyof TConfig>(
+  setConfig: React.Dispatch<React.SetStateAction<TConfig | null>>,
+  field: TKey,
+): (update: (current: NonNullable<TConfig[TKey]>) => NonNullable<TConfig[TKey]>) => void
+{
+  return (update) =>
+  {
+    setConfig((prev) =>
+    {
+      // nothing is written before the file has loaded.
+      if (prev === null)
+      {
+        return prev;
+      }
+
+      const current = (prev[ field ] ?? []) as NonNullable<TConfig[TKey]>;
+      return { ...prev, [ field ]: update(current) };
+    });
+  };
+}
+
+/**
  * Factory for complex custom configurations (non-RMMZ) that have multiple root-level keys.
  * @param {ConfigFilenames} filename The config filename.
  * @param {string} displayName Display name for error/wrapper messages.
