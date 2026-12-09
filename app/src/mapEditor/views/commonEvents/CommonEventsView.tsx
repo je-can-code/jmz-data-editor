@@ -1,8 +1,7 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useState } from 'react';
 import {
   Alert,
   Box,
-  Button,
   Chip,
   CircularProgress,
   Divider,
@@ -15,12 +14,13 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Redo, Save, Undo } from '@mui/icons-material';
+import { Redo, Undo } from '@mui/icons-material';
 import type { CommandField } from '../../core/commands/catalogTypes.ts';
 import {
   COMMON_EVENT_TRIGGERS,
   commonEventListPath,
   listCommonEvents,
+  saveCommonEvents,
   setCommonEventProperty,
   type CommonEventRow,
 } from '../../core/commandList/commonEvents.ts';
@@ -32,6 +32,11 @@ import { SoundPlayerContext, useCommandListResources } from '../commandList/comm
 import { CommitTextField } from '../commandList/CommitTextField.tsx';
 import { FieldControl } from '../commandList/FieldControl.tsx';
 import { useDocumentRevision, useHubChanges } from '../commandList/useCommandListState.ts';
+import { commitTyping } from '../commitTyping.ts';
+import { useEventWindowKeys } from '../eventWindow/useEventWindowKeys.ts';
+import { SaveButtons } from '../SaveButtons.tsx';
+import { saveThenClose } from '../saveThenClose.ts';
+import { useWindowTelling, WindowTellingContext } from '../windowTelling.ts';
 
 /**
  * The trigger picker, as a field the shared controls draw.
@@ -127,16 +132,19 @@ const CommonEventHeader = (props: { readonly row: CommonEventRow; readonly onPro
 
 /**
  * The common events once loaded: the list of them on the left, and the chosen one's header and commands.
+ * @param {{ onClose?: () => void }} props What closing the window means, left out where the view does not fill a window
+ * of its own, which then offers no Save and close.
  * @returns {React.JSX.Element} The workspace.
  */
-const CommonEventsWorkspace = () =>
+const CommonEventsWorkspace = (props: { readonly onClose?: () => void }) =>
 {
+  const { onClose } = props;
   const { hub } = useMapEditorServices();
   useDocumentRevision(hub, COMMON_EVENTS_KEY);
   useHubChanges(hub);
   const [ filter, setFilter ] = useState('');
   const [ chosenId, setChosenId ] = useState<number | null>(null);
-  const [ problem, setProblem ] = useState<string | null>(null);
+  const [ problem, setShownProblem ] = useState<string | null>(null);
   const [ saving, setSaving ] = useState(false);
 
   const content = hub.document(COMMON_EVENTS_KEY).valueAt([]);
@@ -145,19 +153,89 @@ const CommonEventsWorkspace = () =>
   const chosen = all.find(row => row.id === chosenId) ?? all[0] ?? null;
   const dirty = hub.isDirty(COMMON_EVENTS_KEY);
 
+  // every problem the view tells, its own and those its parts tell beneath a field or in a list, is counted as it is
+  // told, so Save and close can see one told while what was being typed was handed over, which can only be why it was
+  // refused, and a refused value still standing in its box (see saveThenClose).
+  const telling = useWindowTelling();
+
   /**
-   * Writes the common events to disk.
+   * Shows a problem above the commands, counting it as told, or clears the one shown.
+   * @param {string | null} message What went wrong, or null to clear it.
    */
-  const save = () =>
+  const setProblem = useCallback((message: string | null) =>
   {
+    if (message !== null)
+    {
+      telling.tell();
+    }
+
+    setShownProblem(message);
+  }, [ telling ]);
+
+  /**
+   * Writes the common events to disk, unless they wait for a choice about changes made elsewhere, which is said instead.
+   * Whatever is still being typed is part of the save, as Ctrl+S in its box expects.
+   * @returns {Promise<boolean>} Settles on whether the save landed: written, or nothing to write. One held back and one
+   * that failed settle on false, having said why; it never rejects.
+   */
+  const save = (): Promise<boolean> =>
+  {
+    commitTyping();
     setSaving(true);
     setProblem(null);
-    hub.save(COMMON_EVENTS_KEY)
-      .catch((error: unknown) => setProblem(`The common events were not saved: ${(error as Error).message}`))
+    return saveCommonEvents(hub)
+      .then(outcome =>
+      {
+        if (outcome.ok === false)
+        {
+          setProblem(outcome.message);
+          return false;
+        }
+
+        return true;
+      })
+      .catch((error: unknown) =>
+      {
+        setProblem(`The common events were not saved: ${(error as Error).message}`);
+        return false;
+      })
       .finally(() => setSaving(false));
   };
 
-  return (
+  // filling a window of its own, the view saves and closes in one press; mounted anywhere else, it offers no such thing.
+  const saveAndClose = onClose === undefined
+    ? undefined
+    : () =>
+    {
+      saveThenClose({ telling, save, close: onClose });
+    };
+
+  /**
+   * Moves the chosen common event's history a step, as the arrows beside its name do, telling why when it cannot.
+   * @param {'undo' | 'redo'} direction Which way.
+   */
+  const step = (direction: 'undo' | 'redo') =>
+  {
+    // with no common event to choose, there is no history to move.
+    if (chosen === null)
+    {
+      return;
+    }
+
+    // an empty history moves nowhere without a word, as a greyed arrow would.
+    const history = commonEventHistoryKey(chosen.id);
+    const outcome = direction === 'undo' ? hub.undo(history) : hub.redo(history);
+    if (outcome.ok === false && outcome.reason !== 'nothing' && outcome.reason !== 'missing-documents')
+    {
+      setProblem(outcome.message);
+    }
+  };
+
+  // Ctrl+S saves from anywhere in the window, and Ctrl+Z and Ctrl+Y step through the chosen common event's history
+  // outside a text box, as they do in the other windows; the command list keys its own.
+  useEventWindowKeys({ save, undo: () => step('undo'), redo: () => step('redo') });
+
+  const workspace = (
     <Box sx={{ display: 'flex', height: '100%', minHeight: 0 }}>
       <Box sx={{ width: 280, flex: 'none', display: 'flex', flexDirection: 'column', borderRight: '1px solid', borderColor: 'divider', minHeight: 0 }}>
         <Box sx={{ p: 1 }}>
@@ -176,9 +254,7 @@ const CommonEventsWorkspace = () =>
         </List>
         <Divider/>
         <Stack direction={'row'} spacing={1} alignItems={'center'} sx={{ p: 1 }}>
-          <Button size={'small'} variant={'contained'} startIcon={<Save/>} disabled={dirty === false || saving} onClick={save}>
-            Save
-          </Button>
+          <SaveButtons size={'small'} dirty={dirty} saving={saving} shortcut={'Ctrl+S'} onSave={save} onSaveAndClose={saveAndClose}/>
           <Typography variant={'caption'} color={'text.secondary'}>{dirty ? 'Unsaved changes' : 'Saved'}</Typography>
         </Stack>
       </Box>
@@ -204,17 +280,24 @@ const CommonEventsWorkspace = () =>
       </Box>
     </Box>
   );
+
+  // everything in the view tells the view what it refuses, for Save and close to see.
+  return <WindowTellingContext.Provider value={telling}>{workspace}</WindowTellingContext.Provider>;
 };
 
 /**
  * The common events: every one in a list, and the chosen one's commands in the same command list the event window
  * uses, with its name, trigger and switch above. It reads {@code data/CommonEvents.json} through the route the data
  * editor uses and saves it the way maps are saved, in MZ's own layout, and each common event keeps its own undo
- * history. A workspace panel can mount it anywhere; it fills whatever space it is given.
+ * history; Ctrl+S saves, and Ctrl+Z and Ctrl+Y move the chosen common event's history. A workspace panel can mount it
+ * anywhere; it fills whatever space it is given. Filling a window of its own, it also saves and closes in one press.
+ * @param {{ onClose?: () => void }} props What closing the window means, left out where the view does not fill a window
+ * of its own, which then offers no Save and close.
  * @returns {React.JSX.Element} The view.
  */
-const CommonEventsView = () =>
+const CommonEventsView = (props: { readonly onClose?: () => void }) =>
 {
+  const { onClose } = props;
   const { hub, openDocument } = useMapEditorServices();
   const [ ready, setReady ] = useState(() => hub.has(COMMON_EVENTS_KEY));
   const [ problem, setProblem ] = useState<string | null>(null);
@@ -243,7 +326,7 @@ const CommonEventsView = () =>
   }
 
   return ready
-    ? <CommonEventsWorkspace/>
+    ? <CommonEventsWorkspace onClose={onClose}/>
     : <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress aria-label={'Opening the common events'}/></Box>;
 };
 

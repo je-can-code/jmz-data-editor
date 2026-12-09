@@ -53,11 +53,13 @@ vi.mock('../../../../src/mapEditor/views/moveRoute/RoutePreview.tsx', () => ({
  * conditions, graphic, movement, options, priority, trigger and commands. Every change is one step in the event's own
  * history, never the map's, with undo and redo from the header and from Ctrl+Z and Ctrl+Y anywhere in the window, and
  * Ctrl+S saves the map with whatever is still being typed, unless the map waits for a choice about changes made
- * elsewhere. The page tabs add, move, copy, paste, duplicate, clear and delete pages from their buttons and keys,
- * showing the page each change lands on; on an event's only page, deleting takes the event off its map, as a step in
- * the map's history. Pages are followed by the page itself, so pages another window adds in front of the one shown
- * never take its place or its half-typed values. The title names the event and its map. When the event goes from the
- * map, a message stands in for the editor until an undo brings the event back.
+ * elsewhere. Filling a window of its own, the window also saves and closes in one press, closing only once the map is
+ * written, and staying open to say why when the save is held back or fails or a value being typed is refused; with
+ * nothing unsaved it writes nothing and closes. The page tabs add, move, copy, paste, duplicate, clear and delete pages
+ * from their buttons and keys, showing the page each change lands on; on an event's only page, deleting takes the event
+ * off its map, as a step in the map's history. Pages are followed by the page itself, so pages another window adds in
+ * front of the one shown never take its place or its half-typed values. The title names the event and its map. When the
+ * event goes from the map, a message stands in for the editor until an undo brings the event back.
  *
  * What gets written lives in the services the core tests cover; these check that each control reaches its service.
  * The fixture's event 2 holds pages marked 1, 2 and 3, each with a comment naming it.
@@ -73,7 +75,8 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
   /**
    * Renders the event window over a real hub.
    * @param {object} options Whether the hub holds the map already, the map, what opening a document does, the store,
-   * and what the clipboard holds for a paste from a button.
+   * what the clipboard holds for a paste from a button, and what closing the window does, left out for a window that
+   * offers no Save and close.
    * @returns {object} The hub, the store and the opener.
    */
   const renderWindow = (options: {
@@ -84,6 +87,8 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
     clipboard?: string;
     api?: MapEditorApi;
     tree?: JsonValue;
+    onClose?: () => void;
+    blueprintWriter?: unknown;
   } = {}) =>
   {
     const map = options.map ?? eventWindowMap();
@@ -116,15 +121,48 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
       openDocument,
       shell: new WindowShell({ channel: null, origin: 'http://ui', openWindow: () => null, readClipboardText: async () => options.clipboard ?? '' }),
       modules: new PluginModuleRegistry(new CommandCatalog()),
+      blueprintWriter: options.blueprintWriter,
     } as unknown as MapEditorServices;
     render(
       <MapEditorServicesProvider services={services}>
         <SoundPlayerContext.Provider value={vi.fn()}>
-          <EventWindowView mapId={TARGET.mapId} eventId={TARGET.eventId}/>
+          <EventWindowView mapId={TARGET.mapId} eventId={TARGET.eventId} onClose={options.onClose}/>
         </SoundPlayerContext.Provider>
       </MapEditorServicesProvider>
     );
     return { hub, store, openDocument };
+  };
+
+  /**
+   * A store holding the fixture map whose writes wait until told to land, so a test can look at the window mid-write.
+   * @returns {object} The store, and what lands the write under way.
+   */
+  const slowStore = () =>
+  {
+    const map = eventWindowMap();
+    let land: () => void = () => undefined;
+    const store: DocumentStore = {
+      load: vi.fn(async () => map as unknown as JsonValue),
+      save: vi.fn(() => new Promise<void>(resolve =>
+      {
+        land = resolve;
+      })),
+    };
+    return { map, store, land: () => land() };
+  };
+
+  /**
+   * Lets everything the window has under way settle, however long its chain of promises.
+   */
+  const drain = async (): Promise<void> =>
+  {
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
   };
 
   /**
@@ -772,6 +810,152 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
     // Assert: nothing was written, and the edit is still unsaved.
     expect([ screen.queryByText(MAP_CONFLICT_MESSAGE) !== null, vi.mocked(store.save).mock.calls.length, hub.isDirty('map:1') ])
       .toStrictEqual([ true, 0, true ]);
+  });
+
+  it('saves and closes in one press, with the name still being typed, closing only once the map is written', async () =>
+  {
+    // Arrange: a new name typed, the field still holding it, and a write that waits until told to land.
+    const { map, store, land } = slowStore();
+    const onClose = vi.fn();
+    const { hub } = renderWindow({ map, store, onClose });
+    const name = screen.getByLabelText('Name') as HTMLInputElement;
+    name.focus();
+    fireEvent.change(name, { target: { value: 'Gate Guard' } });
+
+    // Act: pressed, then the write lands.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+    const closedMidWrite = onClose.mock.calls.length;
+    land();
+    await drain();
+
+    // Assert: the name typed was written, and the window closed once, after the write.
+    const [ [ , saved ] ] = vi.mocked(store.save).mock.calls;
+    expect([ (saved as unknown as RmmzMap).events[2]!.name, closedMidWrite, onClose.mock.calls.length, hub.isDirty('map:1') ])
+      .toStrictEqual([ 'Gate Guard', 0, 1, false ]);
+  });
+
+  it('closes without writing anything when nothing is unsaved', async () =>
+  {
+    // Arrange: the map just as its file holds it.
+    const onClose = vi.fn();
+    const { store } = renderWindow({ onClose });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert.
+    expect([ vi.mocked(store.save).mock.calls.length, onClose.mock.calls.length ])
+      .toStrictEqual([ 0, 1 ]);
+  });
+
+  it('stays open when Save and close finds the map waiting for a choice about changes made elsewhere, saying so', async () =>
+  {
+    // Arrange: an unsaved edit, then a change on disk flags the map.
+    const onClose = vi.fn();
+    const { hub, store } = renderWindow({ onClose });
+    fireEvent.click(screen.getByLabelText('Through'));
+    act(() =>
+    {
+      hub.flagConflict('map:1', { kind: 'disk', content: eventWindowMap() as unknown as JsonValue });
+    });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert: told why, nothing written, and the window still open.
+    expect([ screen.queryByText(MAP_CONFLICT_MESSAGE) !== null, vi.mocked(store.save).mock.calls.length, onClose.mock.calls.length ])
+      .toStrictEqual([ true, 0, 0 ]);
+  });
+
+  it('stays open when the write behind a Save and close fails, saying so', async () =>
+  {
+    // Arrange: a store that cannot write, and one edit to save.
+    const map = eventWindowMap();
+    const store: DocumentStore = { load: vi.fn(async () => map as unknown as JsonValue), save: vi.fn(async () => Promise.reject(new Error('disk full'))) };
+    const onClose = vi.fn();
+    const { hub } = renderWindow({ map, store, onClose });
+    fireEvent.click(screen.getByLabelText('Through'));
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert.
+    expect([ screen.queryByText('The map was not saved: disk full') !== null, hub.isDirty('map:1'), onClose.mock.calls.length ])
+      .toStrictEqual([ true, true, 0 ]);
+  });
+
+  it('stays open when a change to a blueprint is refused by the disk while Save and close waits on it, keeping why in view', async () =>
+  {
+    // Arrange: one edit to save, and a blueprints' writer whose wait ends on a write the disk refused, taken back and told.
+    let tell: (message: string) => void = () => undefined;
+    const blueprintWriter = {
+      guard: () => null,
+      onProblem: (listener: (message: string) => void) =>
+      {
+        tell = listener;
+        return () => undefined;
+      },
+      whenWritten: async () =>
+      {
+        tell('The change to blueprint Gate was not written: disk full');
+      },
+    };
+    const onClose = vi.fn();
+    const { store } = renderWindow({ onClose, blueprintWriter });
+    fireEvent.click(screen.getByLabelText('Through'));
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert: the map's own save went ahead, and what the writer told is still shown, not "Saved.", with the window open.
+    expect([
+      vi.mocked(store.save).mock.calls.length,
+      screen.queryByText('The change to blueprint Gate was not written: disk full') !== null,
+      screen.queryByText('Saved.'),
+      onClose.mock.calls.length,
+    ])
+      .toStrictEqual([ 1, true, null, 0 ]);
+  });
+
+  it('stays open, writing nothing, when Save and close finds a value still being typed refused, saying why', async () =>
+  {
+    // Arrange: page 1's variable condition turned on, which leaves the map unsaved, then a value past what the game
+    // holds typed into it, the box never left.
+    const onClose = vi.fn();
+    const { store } = renderWindow({ onClose });
+    fireEvent.click(screen.getByLabelText('Use the variable condition'));
+    const value = screen.getByLabelText('At least') as HTMLInputElement;
+    value.focus();
+    fireEvent.change(value, { target: { value: '100000000000000000000' } });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert: the refusal is told, and the window neither saved nor closed.
+    expect([
+      screen.queryByText('A variable condition waits for a whole number between -9,007,199,254,740,991 and 9,007,199,254,740,991.') !== null,
+      vi.mocked(store.save).mock.calls.length,
+      onClose.mock.calls.length,
+    ])
+      .toStrictEqual([ true, 0, 0 ]);
+  });
+
+  it('offers no Save and close where the editor does not fill a window of its own', () =>
+  {
+    // Arrange: nothing beyond a render given no way to close.
+
+    // Act.
+    renderWindow();
+
+    // Assert.
+    expect([ screen.queryByRole('button', { name: 'Save' }) !== null, screen.queryByRole('button', { name: 'Save and close' }) ])
+      .toStrictEqual([ true, null ]);
   });
 
   it('names the edit in the way of an undo, and forgets the step blocked by it when asked', async () =>

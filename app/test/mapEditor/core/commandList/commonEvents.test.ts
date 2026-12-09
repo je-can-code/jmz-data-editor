@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   commonEventListPath,
   listCommonEvents,
+  saveCommonEvents,
   setCommonEventProperty,
 } from '../../../../src/mapEditor/core/commandList/commonEvents.ts';
 import { DocumentHub } from '../../../../src/mapEditor/core/history/DocumentHub.ts';
@@ -13,7 +14,11 @@ import { cmd } from '../../support/commandFixtures.ts';
  * The common events view lists every common event and edits one at a time, each in its own history, so an undo in
  * one never reaches into another. The service owes the view the rows the file holds (empty slots and slot 0 left
  * out, the filter matching a name or an exact id), where each common event's commands sit, and every change to a
- * name, trigger or switch as a named step in that common event's history, nothing recorded when nothing changed.
+ * name, trigger or switch as a named step in that common event's history, nothing recorded when nothing changed. Its
+ * save writes the file only when something in it is unsaved: the hub writes whatever it is asked to, and Save and close
+ * asks whether or not anything changed, so a window only looked at must never rewrite its file on the way out. It also
+ * holds back unsaved common events that wait for a choice about changes made elsewhere, as the names' save does, since
+ * writing them would put this copy over the other before the author chose, and leave nothing to ask.
  */
 describe('commonEvents', () =>
 {
@@ -27,6 +32,27 @@ describe('commonEvents', () =>
     null,
     { id: 3, list: [ cmd(0, 0) ] as never, name: 'Night Falls', switchId: 12, trigger: 2 },
   ];
+
+  /**
+   * A hub holding the common events, every write it makes caught.
+   * @returns {object} The hub, and what it last wrote, or null when it wrote nothing.
+   */
+  const hubHolding = () =>
+  {
+    let written: JsonValue | null = null;
+    const hub = new DocumentHub({
+      clientId: 'window-a',
+      store: {
+        load: async () => buildCommonEvents(),
+        save: async (_key, content) =>
+        {
+          written = content;
+        },
+      },
+    });
+    hub.adopt('common-events', buildCommonEvents());
+    return { hub, saved: () => written };
+  };
 
   describe('listCommonEvents', () =>
   {
@@ -142,6 +168,69 @@ describe('commonEvents', () =>
       // Assert.
       expect([ step, hub.history(commonEventHistoryKey(1)).rows ])
         .toStrictEqual([ null, [] ]);
+    });
+  });
+
+  describe('saveCommonEvents', () =>
+  {
+    it('writes unsaved common events, which read as saved after', async () =>
+    {
+      // Arrange: common event 3 renamed.
+      const { hub, saved } = hubHolding();
+      setCommonEventProperty(hub, 3, 'name', 'Dusk');
+
+      // Act.
+      const outcome = await saveCommonEvents(hub);
+
+      // Assert.
+      expect([ outcome, (saved() as { name: string }[] | null)?.[3]?.name, hub.isDirty('common-events') ])
+        .toStrictEqual([ { ok: true, saved: true }, 'Dusk', false ]);
+    });
+
+    it('writes nothing when nothing is unsaved', async () =>
+    {
+      // Arrange: the common events just as the file holds them.
+      const { hub, saved } = hubHolding();
+
+      // Act.
+      const outcome = await saveCommonEvents(hub);
+
+      // Assert.
+      expect([ outcome, saved() ])
+        .toStrictEqual([ { ok: true, saved: false }, null ]);
+    });
+
+    it('holds back unsaved common events waiting for a choice about changes made elsewhere, writing nothing', async () =>
+    {
+      // Arrange: common event 3 renamed while the file changed on disk.
+      const { hub, saved } = hubHolding();
+      setCommonEventProperty(hub, 3, 'name', 'Dusk');
+      hub.flagConflict('common-events', { kind: 'disk', content: buildCommonEvents() });
+
+      // Act.
+      const outcome = await saveCommonEvents(hub);
+
+      // Assert.
+      expect([ outcome, saved(), hub.isDirty('common-events') ])
+        .toStrictEqual([
+          { ok: false, message: 'The common events were not saved: they are waiting for a choice about changes made elsewhere.' },
+          null,
+          true,
+        ]);
+    });
+
+    it('holds back nothing when nothing is unsaved, though a choice waits, there being nothing to write over', async () =>
+    {
+      // Arrange: the common events just as the file holds them, flagged as changed on disk.
+      const { hub, saved } = hubHolding();
+      hub.flagConflict('common-events', { kind: 'disk', content: buildCommonEvents() });
+
+      // Act.
+      const outcome = await saveCommonEvents(hub);
+
+      // Assert.
+      expect([ outcome, saved() ])
+        .toStrictEqual([ { ok: true, saved: false }, null ]);
     });
   });
 });

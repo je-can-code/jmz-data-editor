@@ -70,13 +70,13 @@ describe('CopyPanel', { timeout: 20_000 }, () =>
   /**
    * Renders the copy's event window over a hub holding its map and the nest, the plugins J-ABS and J-Lighting read
    * unless told not to be.
-   * @param {object} options The copy, whether the plugins have been read, whether the nest is kept and what it holds, and
-   * whether pop-ups are blocked.
+   * @param {object} options The copy, whether the plugins have been read, whether the nest is kept and what it holds,
+   * whether pop-ups are blocked, and what closing the window does, left out for a window offering no Save and close.
    * @returns {object} The hub, and every window the window asked to open.
    */
-  const renderCopy = (options: { copy?: RmmzMapEvent; plugins?: boolean; nest?: boolean; nestOf?: Blueprint; blocked?: boolean } = {}) =>
+  const renderCopy = (options: { copy?: RmmzMapEvent; plugins?: boolean; nest?: boolean; nestOf?: Blueprint; blocked?: boolean; onClose?: () => void } = {}) =>
   {
-    const { copy = apartCopy(), plugins = true, nest = true, nestOf = needlerNest(), blocked = false } = options;
+    const { copy = apartCopy(), plugins = true, nest = true, nestOf = needlerNest(), blocked = false, onClose } = options;
     const file = mapWithEvents(16, 12, Array.from({ length: COPY_ID + 1 }, () => null));
     file.events[COPY_ID] = copy;
     const hub = new DocumentHub({ clientId: 'event-window' });
@@ -115,7 +115,7 @@ describe('CopyPanel', { timeout: 20_000 }, () =>
     render(
       <MapEditorServicesProvider services={services}>
         <SoundPlayerContext.Provider value={vi.fn()}>
-          <EventWindowView mapId={MAP_ID} eventId={COPY_ID}/>
+          <EventWindowView mapId={MAP_ID} eventId={COPY_ID} onClose={onClose}/>
         </SoundPlayerContext.Provider>
       </MapEditorServicesProvider>
     );
@@ -310,6 +310,125 @@ describe('CopyPanel', { timeout: 20_000 }, () =>
         'true',
         null,
       ]);
+  });
+
+  it('stays open on Save and close while the Note box refuses what is still being typed there, keeping it with why', async () =>
+  {
+    // Arrange: a second link typed in the Note box, the box never left; nothing else is unsaved, so a save would land at
+    // once, and only the refusal can keep the window open.
+    const onClose = vi.fn();
+    const { hub } = renderCopy({ copy: copyOf(needler()), onClose });
+    const note = screen.getByLabelText('Note') as HTMLInputElement;
+    note.focus();
+    fireEvent.change(note, { target: { value: 'Guards the gate\n<blueprint:[aa22, 1]>' } });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    // Assert: what was typed waits in the box with why beneath it, the note is as it was, and the window is open.
+    expect([ note.value, describedBy(note), copyIn(hub).note, onClose.mock.calls.length ])
+      .toStrictEqual([
+        'Guards the gate\n<blueprint:[aa22, 1]>',
+        'This event\'s link to its blueprint is kept for you, so the note can\'t hold a second one.',
+        '<blueprint:[k3x9q2mf, 2]>',
+        0,
+      ]);
+  });
+
+  it('stays open on Save and close while a refusal left in the Note box still stands, putting the author back there', async () =>
+  {
+    // Arrange: a second link typed in the Note box and refused as the author left the box; nothing else is unsaved, so a
+    // save would land at once, and only the refusal standing can keep the window open.
+    const onClose = vi.fn();
+    const { hub } = renderCopy({ copy: copyOf(needler()), onClose });
+    const note = screen.getByLabelText('Note') as HTMLInputElement;
+    note.focus();
+    fireEvent.change(note, { target: { value: 'Guards the gate\n<blueprint:[aa22, 1]>' } });
+    act(() => note.blur());
+    const leftBox = document.activeElement !== note;
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    // Assert: back in the box, what was typed and why still there, the note as it was, and the window open.
+    expect([ leftBox, document.activeElement === note, note.value, describedBy(note), copyIn(hub).note, onClose.mock.calls.length ])
+      .toStrictEqual([
+        true,
+        true,
+        'Guards the gate\n<blueprint:[aa22, 1]>',
+        'This event\'s link to its blueprint is kept for you, so the note can\'t hold a second one.',
+        '<blueprint:[k3x9q2mf, 2]>',
+        0,
+      ]);
+  });
+
+  it('stays open on Save and close while the battler section refuses a number still being typed there, saying why', async () =>
+  {
+    // Arrange: the copy's sight typed with the box never left, while another edit is left open, which the hub refuses the
+    // change over; nothing else is unsaved, so a save would land at once, and only the refusal can keep the window open.
+    const onClose = vi.fn();
+    const { hub } = renderCopy({ copy: copyOf(needler()), onClose });
+    const sight = screen.getByLabelText('Sight') as HTMLInputElement;
+    hub.begin('Move commands', [ HISTORY ]);
+    act(() => sight.focus());
+    fireEvent.change(sight, { target: { value: '9' } });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    // Assert: why is told in the section, and the window is open.
+    expect([ screen.queryByText(/^That change could not be made/u)?.textContent ?? null, onClose.mock.calls.length ])
+      .toStrictEqual([ 'That change could not be made: finish "Move commands" first', 0 ]);
+  });
+
+  it('stays open on Save and close while a number the battler section refused still stands, putting the author back there', async () =>
+  {
+    // Arrange: the copy's sight typed and refused as the author left the box, another edit being left open; nothing else
+    // is unsaved, so a save would land at once, and only the refusal standing can keep the window open.
+    const onClose = vi.fn();
+    const { hub } = renderCopy({ copy: copyOf(needler()), onClose });
+    const sight = screen.getByLabelText('Sight') as HTMLInputElement;
+    hub.begin('Move commands', [ HISTORY ]);
+    act(() => sight.focus());
+    fireEvent.change(sight, { target: { value: '9' } });
+    act(() => sight.blur());
+    const leftBox = document.activeElement !== sight;
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    // Assert: back in the box, the 9 still there and marked, why still told in the section, and the window open.
+    const why = screen.queryByText(/^That change could not be made/u)?.textContent ?? null;
+    expect([ leftBox, document.activeElement === sight, sight.value, sight.getAttribute('aria-invalid'), why, onClose.mock.calls.length ])
+      .toStrictEqual([ true, true, '9', 'true', 'That change could not be made: finish "Move commands" first', 0 ]);
   });
 
   it('keeps a stray < typed in the Note box with why beneath it, and puts the note\'s own text back on Escape', () =>

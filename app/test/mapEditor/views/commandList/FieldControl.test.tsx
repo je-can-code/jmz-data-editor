@@ -11,13 +11,15 @@ import type { DatabaseNamesJson } from '../../../../src/mapEditor/core/commandLi
 import type { JsonValue } from '../../../../src/mapEditor/core/model/json.ts';
 import type { SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
 import { FieldControl, isWideField } from '../../../../src/mapEditor/views/commandList/FieldControl.tsx';
+import { createWindowTelling, WindowTellingContext } from '../../../../src/mapEditor/views/windowTelling.ts';
 
 /*
  * Each input of a generated form is drawn by the control its kind asks for, and every control owes the command the
  * same two things: showing a value never changes it (a value no option names is offered as it is), and a change is
  * handed over whole, once the author is done, in the shape the command keeps (bounded numbers, ids, text for fields
- * kept as text). Picking by name needs the project's names; without them, ids are typed as numbers. No sound plays:
- * the player is a stub.
+ * kept as text). Picking by name needs the project's names; without them, ids are typed as numbers. Text a control
+ * refuses is told to the window around it, which Save and close reads before closing. No sound plays: the player is a
+ * stub.
  */
 describe('FieldControl', () =>
 {
@@ -45,11 +47,12 @@ describe('FieldControl', () =>
   });
 
   /**
-   * Draws one control and records what it hands over.
+   * Draws one control, in a window of its own, and records what it hands over.
    * @param {CommandField} field The field.
    * @param {JsonValue | undefined} value Its value.
    * @param {object} options The names, the server and the player.
-   * @returns {{ onChange: ReturnType<typeof vi.fn>, playSound: ReturnType<typeof vi.fn> }} The records.
+   * @returns {{ onChange: ReturnType<typeof vi.fn>, playSound: ReturnType<typeof vi.fn>, telling: WindowTelling }} The
+   * records, and the window's telling.
    */
   const renderControl = (
     field: CommandField,
@@ -59,17 +62,20 @@ describe('FieldControl', () =>
   {
     const onChange = vi.fn<(value: JsonValue) => void>();
     const playSound = vi.fn<SoundPlayer>();
+    const telling = createWindowTelling();
     render(
-      <FieldControl
-        field={field}
-        value={value}
-        onChange={onChange}
-        names={options.names ?? null}
-        api={options.api ?? null}
-        playSound={playSound}
-      />
+      <WindowTellingContext.Provider value={telling}>
+        <FieldControl
+          field={field}
+          value={value}
+          onChange={onChange}
+          names={options.names ?? null}
+          api={options.api ?? null}
+          playSound={playSound}
+        />
+      </WindowTellingContext.Provider>
     );
-    return { onChange, playSound };
+    return { onChange, playSound, telling };
   };
 
   it('hands over a number once the author leaves it, bounded by the field, and nothing for text that is no number', () =>
@@ -386,6 +392,24 @@ describe('FieldControl', () =>
     // Assert.
     expect([ refused, onChange.mock.calls ])
       .toStrictEqual([ true, [ [ [ { code: 1 }, { code: 0 } ] ] ] ]);
+  });
+
+  it('tells the window when text is not JSON, so a Save and close that handed it over stays open, and not once it is', () =>
+  {
+    // Arrange: a list that is not a list of texts.
+    const { telling } = renderControl({ key: 'steps', label: 'Steps', param: [ 1, 'list' ], kind: 'list' }, [ { code: 0 } ]);
+    const input = screen.getByLabelText('Steps');
+
+    // Act: refused, then mended.
+    fireEvent.change(input, { target: { value: '[ oops' } });
+    fireEvent.blur(input);
+    const toldOnRefusal = telling.told();
+    fireEvent.change(input, { target: { value: '[ { "code": 1 }, { "code": 0 } ]' } });
+    fireEvent.blur(input);
+
+    // Assert.
+    expect([ toldOnRefusal, telling.told() ])
+      .toStrictEqual([ 1, 1 ]);
   });
 
   it('edits a file\'s name, saying where it comes from', () =>

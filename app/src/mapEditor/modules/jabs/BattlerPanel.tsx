@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Autocomplete,
   Box,
@@ -15,6 +15,7 @@ import {
 import { Add, Close, OpenInNew } from '@mui/icons-material';
 import type { RmmzMapEvent } from '../../core/model/rmmzTypes.ts';
 import { parseDecimal, parseWholeNumber } from '../../core/properties/propertyInputs.ts';
+import { useBoxRefusal } from '../../views/windowTelling.ts';
 import type { BattlerChange, NumberRow, SwitchRow } from './battlerEdits.ts';
 import { readBattlerPage, ROLES, TRAITS, type BattlerReading, type BattlerValue, type EnemyRecord } from './battlerReading.ts';
 import {
@@ -46,6 +47,12 @@ type PickedBattler = {
 };
 
 /**
+ * Where the panel hands a change. Words handed back refuse it, saying why: the box it was typed in then keeps what was
+ * typed, marked, standing refused in the window it sits in until it is mended or put back.
+ */
+type BattlerChangeHandler = (change: BattlerChange) => string | null | void;
+
+/**
  * What the battler panel shows and does: the picked battlers, what it reads them with, the enemies and the states'
  * names, how a change is made, and how an enemy is opened in the data editor.
  */
@@ -58,7 +65,7 @@ type BattlerPanelProps = {
    * The project's state names by id, for the passives; null until they arrive.
    */
   readonly stateNames: readonly string[] | null;
-  readonly onChange: (change: BattlerChange) => void;
+  readonly onChange: BattlerChangeHandler;
   readonly onOpenEnemy: (enemyId: number) => void;
 };
 
@@ -184,8 +191,10 @@ const clearTipOf = (model: RowModel<unknown>): string =>
 
 /**
  * A number box committed by leaving it or by Enter, Escape putting back the value, which also follows any change made
- * elsewhere, such as an undo. A number it cannot take is refused and put back.
- * @param {{ value: number | null, mixed: boolean, spec: NumberSpec, unit: string, label: string, onCommit: (value: number) => void }} props The box.
+ * elsewhere, such as an undo. A number it cannot take is refused and put back. A number the change itself refuses stays
+ * in the box, marked, and stands refused in the window the box sits in (see useBoxRefusal) until it is mended or put
+ * back, so a Save and close never closes over it.
+ * @param {{ value: number | null, mixed: boolean, spec: NumberSpec, unit: string, label: string, onCommit: (value: number) => string | null | void }} props The box.
  * @returns {React.JSX.Element} The box.
  */
 const NumberBox = (props: {
@@ -194,32 +203,48 @@ const NumberBox = (props: {
   readonly spec: NumberSpec;
   readonly unit: string;
   readonly label: string;
-  readonly onCommit: (value: number) => void;
+  readonly onCommit: (value: number) => string | null | void;
 }) =>
 {
   const { value, mixed, spec, unit, label, onCommit } = props;
   const shown = mixed || value === null ? '' : String(value);
   const [ draft, setDraft ] = useState(shown);
+  const box = useRef<HTMLInputElement | null>(null);
+  const [ refusal, setRefusal ] = useBoxRefusal(box);
   const parsed = parsedNumber(draft, spec);
   const refused = draft !== shown && draft.trim() !== '' && parsed === null;
 
+  // a value changed from anywhere, an undo included, takes the place of whatever was typed, refused or not.
   useEffect(() =>
   {
     setDraft(shown);
-  }, [ shown ]);
+    setRefusal(null);
+  }, [ shown, setRefusal ]);
 
   /**
-   * Hands on a number that differs from the value, and puts back the value otherwise.
+   * Puts back the value, and with it any refusal of what was typed.
+   */
+  const putBack = () =>
+  {
+    setDraft(shown);
+    setRefusal(null);
+  };
+
+  /**
+   * Hands on a number that differs from the value, keeping it marked when the change refuses it, and puts back the value
+   * otherwise.
    */
   const commit = () =>
   {
     if (draft === shown || parsed === null)
     {
-      setDraft(shown);
+      putBack();
       return;
     }
 
-    onCommit(parsed);
+    // words handed back refuse the number, which stays in the box until it is mended or put back.
+    const answer = onCommit(parsed);
+    setRefusal(typeof answer === 'string' ? answer : null);
   };
 
   return (
@@ -228,7 +253,8 @@ const NumberBox = (props: {
         value={draft}
         size={'small'}
         placeholder={mixed ? MIXED : undefined}
-        error={refused}
+        error={refused || refusal !== null}
+        inputRef={box}
         slotProps={{ htmlInput: { 'aria-label': label, inputMode: spec.places === 0 ? 'numeric' : 'decimal', style: { padding: '3px 8px' } } }}
         onChange={event => setDraft(event.target.value)}
         onBlur={commit}
@@ -236,7 +262,7 @@ const NumberBox = (props: {
         {
           if (event.key === 'Escape')
           {
-            setDraft(shown);
+            putBack();
             return;
           }
 
@@ -258,7 +284,7 @@ const NumberBox = (props: {
 
 /**
  * One number of the battler's: its box, where its value comes from, and the button taking the page's own out.
- * @param {{ label: string, unit: string, spec: NumberSpec, model: RowModel<number>, row: NumberRow, onChange: (change: BattlerChange) => void, clearTip?: string, note?: string | null }} props The row.
+ * @param {{ label: string, unit: string, spec: NumberSpec, model: RowModel<number>, row: NumberRow, onChange: BattlerChangeHandler, clearTip?: string, note?: string | null }} props The row.
  * @returns {React.JSX.Element} The row.
  */
 const NumberField = (props: {
@@ -267,7 +293,7 @@ const NumberField = (props: {
   readonly spec: NumberSpec;
   readonly model: RowModel<number>;
   readonly row: NumberRow;
-  readonly onChange: (change: BattlerChange) => void;
+  readonly onChange: BattlerChangeHandler;
   readonly clearTip?: string;
   readonly note?: string | null;
 }) =>
@@ -556,8 +582,9 @@ const PassivesField = (props: { readonly readings: readonly BattlerReading[]; re
 
 /**
  * One setting of a motion: what the line writes, or the project's default greyed in its place, committed by leaving the
- * box or by Enter; an emptied box goes back to the default.
- * @param {{ label: string, unit: string, written: string, fallback: string, onCommit: (value: string | null) => void }} props The box.
+ * box or by Enter; an emptied box goes back to the default. What the change refuses stays in the box, marked, and stands
+ * refused in the window the box sits in until it is mended, or Escape puts back what the line writes.
+ * @param {{ label: string, unit: string, written: string, fallback: string, onCommit: (value: string | null) => string | null | void }} props The box.
  * @returns {React.JSX.Element} The box.
  */
 const MotionValueBox = (props: {
@@ -565,28 +592,36 @@ const MotionValueBox = (props: {
   readonly unit: string;
   readonly written: string;
   readonly fallback: string;
-  readonly onCommit: (value: string | null) => void;
+  readonly onCommit: (value: string | null) => string | null | void;
 }) =>
 {
   const { label, unit, written, fallback, onCommit } = props;
   const [ draft, setDraft ] = useState(written);
+  const box = useRef<HTMLInputElement | null>(null);
+  const [ refusal, setRefusal ] = useBoxRefusal(box);
 
+  // the line changed from anywhere, an undo included, takes the place of whatever was typed, refused or not.
   useEffect(() =>
   {
     setDraft(written);
-  }, [ written ]);
+    setRefusal(null);
+  }, [ written, setRefusal ]);
 
   /**
-   * Hands on what was typed, when it differs from what the line writes.
+   * Hands on what was typed, when it differs from what the line writes, keeping it marked when the change refuses it.
    */
   const commit = () =>
   {
+    // what was typed back to what the line writes hands nothing over, and leaves nothing refused.
     if (draft.trim() === written)
     {
+      setRefusal(null);
       return;
     }
 
-    onCommit(draft.trim() === '' ? null : draft.trim());
+    // words handed back refuse what was typed, which stays in the box until it is mended or put back.
+    const answer = onCommit(draft.trim() === '' ? null : draft.trim());
+    setRefusal(typeof answer === 'string' ? answer : null);
   };
 
   return (
@@ -595,6 +630,8 @@ const MotionValueBox = (props: {
       label={unit === '' ? label : `${label} (${unit})`}
       value={draft}
       placeholder={fallback}
+      error={refusal !== null}
+      inputRef={box}
       slotProps={{ inputLabel: { shrink: true }, htmlInput: { style: { padding: '3px 8px' } } }}
       onChange={event => setDraft(event.target.value)}
       onBlur={commit}
@@ -603,6 +640,7 @@ const MotionValueBox = (props: {
         if (event.key === 'Escape')
         {
           setDraft(written);
+          setRefusal(null);
           return;
         }
 
@@ -620,10 +658,10 @@ const MotionValueBox = (props: {
  * One motion line: the motion, each of its settings with the project's default shown until one is typed, whether it
  * moves in step with every other character declaring it, and a button taking it off. A motion the panel does not know is
  * shown as written, and can only come off.
- * @param {{ line: MotionLine, index: number, setup: BattlerSetup, onChange: (change: BattlerChange) => void }} props The line.
+ * @param {{ line: MotionLine, index: number, setup: BattlerSetup, onChange: BattlerChangeHandler }} props The line.
  * @returns {React.JSX.Element} The line.
  */
-const MotionLineField = (props: { readonly line: MotionLine; readonly index: number; readonly setup: BattlerSetup; readonly onChange: (change: BattlerChange) => void }) =>
+const MotionLineField = (props: { readonly line: MotionLine; readonly index: number; readonly setup: BattlerSetup; readonly onChange: BattlerChangeHandler }) =>
 {
   const { line, index, setup, onChange } = props;
   const motion = motionNamed(line.type);
@@ -697,7 +735,7 @@ const MotionLineField = (props: { readonly line: MotionLine; readonly index: num
             onCommit={value =>
             {
               const values = motion.parameters.map((_, other) => (other === at ? value : line.values[other] ?? null));
-              onChange({ row: 'motion', motion: index, value: { type: line.type, values, sync: line.sync } });
+              return onChange({ row: 'motion', motion: index, value: { type: line.type, values, sync: line.sync } });
             }}
           />
         ))}
@@ -709,10 +747,10 @@ const MotionLineField = (props: { readonly line: MotionLine; readonly index: num
 /**
  * The motions the picked battlers' pages declare, each changeable, with a button adding one. Battlers declaring
  * different motions are shown none, and say so.
- * @param {{ battlers: readonly PickedBattler[], setup: BattlerSetup, onChange: (change: BattlerChange) => void }} props The section.
+ * @param {{ battlers: readonly PickedBattler[], setup: BattlerSetup, onChange: BattlerChangeHandler }} props The section.
  * @returns {React.JSX.Element} The section.
  */
-const MotionsField = (props: { readonly battlers: readonly PickedBattler[]; readonly setup: BattlerSetup; readonly onChange: (change: BattlerChange) => void }) =>
+const MotionsField = (props: { readonly battlers: readonly PickedBattler[]; readonly setup: BattlerSetup; readonly onChange: BattlerChangeHandler }) =>
 {
   const { battlers, setup, onChange } = props;
   const lines = battlers.map(({ event, pageIndex }) => motionLinesOf(event.pages[pageIndex]));

@@ -12,6 +12,16 @@ import { SwitchesVariablesView } from './views/switchesVariables/SwitchesVariabl
 import { Workspace } from './workspace/Workspace.tsx';
 
 /**
+ * Closes this window: what Save and close does once its save has landed, in a window filled by one view alone. Every
+ * such window was opened for that view (by the desktop app's shell, or by the page that asked for it), so it may close
+ * itself, and its close guard asks nothing once its save has landed.
+ */
+const closeWindow = () =>
+{
+  window.close();
+};
+
+/**
  * Shows what a window is for.
  * @param {{ view: MapEditorView }} props The window's view.
  * @returns {React.JSX.Element} The window's content.
@@ -38,11 +48,11 @@ const WindowContent = (props: { readonly view: MapEditorView }) =>
   switch (view.kind)
   {
     case 'event':
-      return <EventWindowView mapId={view.mapId} eventId={view.eventId}/>;
+      return <EventWindowView mapId={view.mapId} eventId={view.eventId} onClose={closeWindow}/>;
     case 'common-events':
-      return <Box sx={{ height: '100vh' }}><CommonEventsView/></Box>;
+      return <Box sx={{ height: '100vh' }}><CommonEventsView onClose={closeWindow}/></Box>;
     case 'switches-variables':
-      return <Box sx={{ height: '100vh' }}><SwitchesVariablesView/></Box>;
+      return <Box sx={{ height: '100vh' }}><SwitchesVariablesView onClose={closeWindow}/></Box>;
     case 'workspace':
       return <Workspace/>;
   }

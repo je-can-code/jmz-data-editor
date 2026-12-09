@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Box, Button, IconButton, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
-import { History, Redo, Save, Undo } from '@mui/icons-material';
+import { Box, IconButton, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { History, Redo, Undo } from '@mui/icons-material';
 import type { HistoryView } from '../../core/history/History.ts';
 import type { RmmzMapEvent } from '../../core/model/rmmzTypes.ts';
 import { CommitTextField } from '../commandList/CommitTextField.tsx';
+import { SaveButtons } from '../SaveButtons.tsx';
 
 /**
  * What the header takes: the event, its history and save state, and where each choice goes.
@@ -39,20 +40,27 @@ type EventHeaderProps = {
   readonly onRedo: () => void;
   readonly onJump: (stepId: string | null) => void;
   readonly onSave: () => void;
+
+  /**
+   * Saves the map, then closes the window once the save has landed; left out where the editor does not fill a window of
+   * its own, which then offers no Save and close.
+   */
+  readonly onSaveAndClose?: () => void;
 };
 
 /**
  * The top of an event window: the event's name and note, undo and redo of its own history (each naming the step it
- * would move), the whole history to jump through, and saving the map. The note is the editor's own; anything the
- * author writes there is kept exactly, and a copy's link to its blueprint stays out of the box, kept for them. A note
- * refused, such as one holding a second link, stays in the box as typed, with why beneath it.
+ * would move), the whole history to jump through, and saving the map, with or without closing the window. The note is
+ * the editor's own; anything the author writes there is kept exactly, and a copy's link to its blueprint stays out of
+ * the box, kept for them. A note refused, such as one holding a second link, stays in the box as typed, with why
+ * beneath it.
  * @param {EventHeaderProps} props The event, what its Note box shows, its history and save state, and where each choice
  * goes.
  * @returns {React.JSX.Element} The header.
  */
 const EventHeader = (props: EventHeaderProps) =>
 {
-  const { event, note, history, dirty, saving, onRename, onNote, onUndo, onRedo, onJump, onSave } = props;
+  const { event, note, history, dirty, saving, onRename, onNote, onUndo, onRedo, onJump, onSave, onSaveAndClose } = props;
   const [ historyAnchor, setHistoryAnchor ] = useState<HTMLElement | null>(null);
   const { rows, position } = history;
   const undoStep = rows[position - 1] ?? null;
@@ -108,9 +116,9 @@ const EventHeader = (props: EventHeaderProps) =>
         ))}
       </Menu>
       <Stack alignItems={'center'} sx={{ flex: 'none' }}>
-        <Button variant={'contained'} size={'small'} startIcon={<Save/>} disabled={dirty === false || saving} onClick={onSave}>
-          Save
-        </Button>
+        <Stack direction={'row'}>
+          <SaveButtons dirty={dirty} saving={saving} shortcut={'Ctrl+S'} onSave={onSave} onSaveAndClose={onSaveAndClose}/>
+        </Stack>
         <Typography variant={'caption'} color={'text.secondary'}>
           {dirty ? 'Unsaved changes' : 'Saved'}
         </Typography>

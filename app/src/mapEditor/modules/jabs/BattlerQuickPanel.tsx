@@ -171,7 +171,9 @@ const BattlerQuickPanel = (props: QuickPanelProps & { readonly setup: BattlerSet
 
 /**
  * A battler's section of the event window: the battler panel for the page the window shows, each change one step in the
- * event's own history. A page naming no enemy says so.
+ * event's own history. A page naming no enemy says so. A change that cannot be made says why beneath the panel, and goes
+ * back to the box it was typed in, which keeps it, standing refused in the window (see BattlerPanel), so a Save and close
+ * never closes over it, whether pressed with the box still being typed in or after the author moved on.
  * @param {PageSectionProps & { setup: BattlerSetup }} props The event, its page, and what the panel reads it with.
  * @returns {React.JSX.Element | null} The section, or nothing once the event has gone.
  */
@@ -199,19 +201,24 @@ const BattlerPageSection = (props: PageSectionProps & { readonly setup: BattlerS
   }
 
   /**
-   * Makes a change on the page, saying why when it cannot be made.
+   * Makes a change on the page, saying why when it cannot be made, beneath the panel and to the box it was typed in.
    * @param {BattlerChange} next The change.
+   * @returns {string | null} Why the change could not be made, or null once it is.
    */
-  const change = (next: BattlerChange) =>
+  const change = (next: BattlerChange): string | null =>
   {
     try
     {
       const outcome = changeBattlerPage(hub, target, pageIndex, next, battlerContextOf(setup, enemies));
-      setFailure(outcome.ok ? null : outcome.message);
+      const failed = outcome.ok ? null : outcome.message;
+      setFailure(failed);
+      return failed;
     }
     catch (error)
     {
-      setFailure(error instanceof Error ? error.message : String(error));
+      const failed = error instanceof Error ? error.message : String(error);
+      setFailure(failed);
+      return failed;
     }
   };
 

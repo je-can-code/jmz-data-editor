@@ -10,13 +10,15 @@ import { CommandEditorRegistry, type CommandEditorProps } from '../../../../src/
 import { BUILT_IN_ENTRIES } from '../../../../src/mapEditor/core/commands/builtin/builtInCommands.ts';
 import type { CommandDraft } from '../../../../src/mapEditor/core/commands/fieldValues.ts';
 import { CommandRowEditor, type ElseBranchControl } from '../../../../src/mapEditor/views/commandList/CommandRowEditor.tsx';
+import { createWindowTelling, WindowTellingContext, type WindowTelling } from '../../../../src/mapEditor/views/windowTelling.ts';
 import { cmd } from '../../support/commandFixtures.ts';
 
 /*
  * A row unfolds into exactly one editor: the hand-built one registered for its command (handed the whole block when
  * the list gives one), its generated form, its parameters as JSON when nothing describes it, or a note that there is
  * nothing to set. Any command with an editor opens as JSON too, and the raw editor saves nothing until Apply, refusing
- * text that is not a command. A conditional branch's else is offered beside its form, since MZ keeps it in the list.
+ * text that is not a command, which then stands in the window until the text is mended or put back, so Save and close
+ * never closes over it. A conditional branch's else is offered beside its form, since MZ keeps it in the list.
  */
 describe('CommandRowEditor', () =>
 {
@@ -28,31 +30,33 @@ describe('CommandRowEditor', () =>
   const entryOf = (code: number): CommandCatalogEntry => BUILT_IN_ENTRIES.find(entry => entry.code === code) as CommandCatalogEntry;
 
   /**
-   * Renders a row's editor.
+   * Renders a row's editor, in a window whose telling is given or one of its own.
    * @param {CommandCatalogEntry} entry The command's entry.
    * @param {CommandDraft} draft The command.
-   * @param {object} options The registry, the block and the else.
+   * @param {object} options The registry, the block, the else and the window's telling.
    * @returns {ReturnType<typeof vi.fn>} What the editor handed over.
    */
   const renderEditor = (
     entry: CommandCatalogEntry,
     draft: CommandDraft,
-    options: { registry?: CommandEditorRegistry; elseBranch?: ElseBranchControl | null; block?: CommandEditorProps['block'] } = {},
+    options: { registry?: CommandEditorRegistry; elseBranch?: ElseBranchControl | null; block?: CommandEditorProps['block']; telling?: WindowTelling } = {},
   ) =>
   {
     const onChange = vi.fn<(draft: CommandDraft) => void>();
     render(
-      <CommandRowEditor
-        entry={entry}
-        draft={draft}
-        onChange={onChange}
-        block={options.block}
-        elseBranch={options.elseBranch ?? null}
-        registry={options.registry ?? new CommandEditorRegistry()}
-        names={null}
-        api={null}
-        playSound={vi.fn()}
-      />
+      <WindowTellingContext.Provider value={options.telling ?? createWindowTelling()}>
+        <CommandRowEditor
+          entry={entry}
+          draft={draft}
+          onChange={onChange}
+          block={options.block}
+          elseBranch={options.elseBranch ?? null}
+          registry={options.registry ?? new CommandEditorRegistry()}
+          names={null}
+          api={null}
+          playSound={vi.fn()}
+        />
+      </WindowTellingContext.Provider>
     );
     return onChange;
   };
@@ -188,6 +192,28 @@ describe('CommandRowEditor', () =>
     // Assert.
     expect(text.value)
       .toBe(shown);
+  });
+
+  it('tells the window why raw text was refused, standing in the box, until Revert puts the text back', () =>
+  {
+    // Arrange: a command nothing describes, its raw text refused on Apply.
+    const telling = createWindowTelling();
+    const entry: CommandCatalogEntry = { id: 'unknown:999', code: 999, name: 'Command 999', category: 'Other', keywords: [], fields: [], sentence: 'Command 999' };
+    renderEditor(entry, { command: cmd(999, 0, [ 1 ]), continuation: [] }, { telling });
+    const text = screen.getByLabelText('Parameters and lines, as JSON');
+    fireEvent.change(text, { target: { value: 'nonsense' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const refused = [ telling.told(), telling.standing().length ];
+    const [ standing ] = telling.standing();
+    standing.show();
+    const shownAgain = document.activeElement === text;
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+
+    // Assert.
+    expect([ refused, shownAgain, telling.standing().length ])
+      .toStrictEqual([ [ 1, 1 ], true, 0 ]);
   });
 
   it('offers a conditional branch\'s else beside its form', () =>

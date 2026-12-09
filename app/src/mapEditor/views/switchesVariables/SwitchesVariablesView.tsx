@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 import {
   Alert,
@@ -14,7 +14,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Redo, RestartAlt, Save, Undo } from '@mui/icons-material';
+import { Redo, RestartAlt, Undo } from '@mui/icons-material';
 import { SYSTEM_HISTORY_KEY } from '../../core/history/historyKeys.ts';
 import { SYSTEM_KEY } from '../../core/model/documentKeys.ts';
 import type { RmmzNameList } from '../../core/model/rmmzTypes.ts';
@@ -36,6 +36,9 @@ import { CommitTextField } from '../commandList/CommitTextField.tsx';
 import { useDocumentRevision, useHubChanges } from '../commandList/useCommandListState.ts';
 import { commitTyping } from '../commitTyping.ts';
 import { useEventWindowKeys } from '../eventWindow/useEventWindowKeys.ts';
+import { SaveButtons } from '../SaveButtons.tsx';
+import { saveThenClose } from '../saveThenClose.ts';
+import { useWindowTelling, WindowTellingContext } from '../windowTelling.ts';
 import { PreviewKindPanel } from './PreviewKindPanel.tsx';
 
 /**
@@ -299,10 +302,13 @@ const NameListPanel = (props: { readonly list: RmmzNameList; readonly names: rea
  * The switches and variables once loaded: saving and undo along the top with the preview's own line, then the two lists
  * side by side, and beside them a list for each kind of state the active plugin modules let the preview set, such as the
  * quests.
+ * @param {{ onClose?: () => void }} props What closing the window means, left out where the view does not fill a window
+ * of its own, which then offers no Save and close.
  * @returns {React.JSX.Element} The workspace.
  */
-const SwitchesVariablesWorkspace = () =>
+const SwitchesVariablesWorkspace = (props: { readonly onClose?: () => void }) =>
 {
+  const { onClose } = props;
   const { hub, preview: windowPreview, modules } = useMapEditorServices();
   useDocumentRevision(hub, SYSTEM_KEY);
   useHubChanges(hub);
@@ -311,31 +317,67 @@ const SwitchesVariablesWorkspace = () =>
   // the modules switch on once js/plugins.js is read, which can be after the window first drew.
   useSyncExternalStore(modules.subscribe, () => modules.revision);
   const kinds = modules.previewKinds();
-  const [ problem, setProblem ] = useState<string | null>(null);
+  const [ problem, setShownProblem ] = useState<string | null>(null);
   const [ saving, setSaving ] = useState(false);
   const system = systemDocumentOf(hub);
   const dirty = hub.isDirty(SYSTEM_KEY);
 
+  // every problem the window tells, its own and those its boxes tell beneath them, is counted as it is told, so Save and
+  // close can see one told while what was being typed was handed over, which can only be why it was refused, and a
+  // refused value still standing in its box (see saveThenClose).
+  const telling = useWindowTelling();
+
+  /**
+   * Shows a problem above the lists, counting it as told, or clears the one shown.
+   * @param {string | null} message What went wrong, or null to clear it.
+   */
+  const setProblem = useCallback((message: string | null) =>
+  {
+    if (message !== null)
+    {
+      telling.tell();
+    }
+
+    setShownProblem(message);
+  }, [ telling ]);
+
   /**
    * Writes the names to System.json, as the editor's every save does, unless they wait for a choice about changes made
    * elsewhere, which is said instead. A name still being typed is part of the save, as Ctrl+S in its box expects.
+   * @returns {Promise<boolean>} Settles on whether the save landed: written, or nothing to write. One held back and one
+   * that failed settle on false, having said why; it never rejects.
    */
-  const save = () =>
+  const save = (): Promise<boolean> =>
   {
     commitTyping();
     setSaving(true);
     setProblem(null);
-    saveNames(hub)
+    return saveNames(hub)
       .then(outcome =>
       {
         if (outcome.ok === false)
         {
           setProblem(outcome.message);
+          return false;
         }
+
+        return true;
       })
-      .catch((error: unknown) => setProblem(`The names were not saved: ${(error as Error).message}`))
+      .catch((error: unknown) =>
+      {
+        setProblem(`The names were not saved: ${(error as Error).message}`);
+        return false;
+      })
       .finally(() => setSaving(false));
   };
+
+  // filling a window of its own, the view saves and closes in one press; mounted anywhere else, it offers no such thing.
+  const saveAndClose = onClose === undefined
+    ? undefined
+    : () =>
+    {
+      saveThenClose({ telling, save, close: onClose });
+    };
 
   /**
    * Moves the names' history a step, telling why when it cannot.
@@ -367,12 +409,10 @@ const SwitchesVariablesWorkspace = () =>
   // Ctrl+S saves from anywhere in the window, and Ctrl+Z and Ctrl+Y step through the names' history outside a text box.
   useEventWindowKeys({ save, undo: () => step('undo'), redo: () => step('redo') });
 
-  return (
+  const workspace = (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <Stack direction={'row'} spacing={1} alignItems={'center'} sx={{ px: 1.5, py: 1, flexWrap: 'wrap' }}>
-        <Button size={'small'} variant={'contained'} startIcon={<Save/>} disabled={dirty === false || saving} onClick={save}>
-          Save
-        </Button>
+        <SaveButtons size={'small'} dirty={dirty} saving={saving} shortcut={'Ctrl+S'} onSave={save} onSaveAndClose={saveAndClose}/>
         <Typography variant={'caption'} color={'text.secondary'}>{dirty ? 'Unsaved names' : 'Names saved'}</Typography>
         <Tooltip title={'Undo (Ctrl+Z)'}>
           <span>
@@ -420,6 +460,9 @@ const SwitchesVariablesWorkspace = () =>
       </Box>
     </Box>
   );
+
+  // everything in the window tells the window what it refuses, for Save and close to see.
+  return <WindowTellingContext.Provider value={telling}>{workspace}</WindowTellingContext.Provider>;
 };
 
 /**
@@ -431,11 +474,15 @@ const SwitchesVariablesWorkspace = () =>
  * preview.
  *
  * The window holds System.json, as the window that renames it must: closing it with names unsaved asks first, and every
- * other window follows its renames without holding a copy of its own.
+ * other window follows its renames without holding a copy of its own. Save and close writes them and closes it in one
+ * press.
+ * @param {{ onClose?: () => void }} props What closing the window means, left out where the view does not fill a window
+ * of its own, which then offers no Save and close.
  * @returns {React.JSX.Element} The view.
  */
-const SwitchesVariablesView = () =>
+const SwitchesVariablesView = (props: { readonly onClose?: () => void }) =>
 {
+  const { onClose } = props;
   const { hub, openDocument } = useMapEditorServices();
   const [ ready, setReady ] = useState(() => hub.has(SYSTEM_KEY));
   const [ problem, setProblem ] = useState<string | null>(null);
@@ -464,7 +511,7 @@ const SwitchesVariablesView = () =>
   }
 
   return ready
-    ? <SwitchesVariablesWorkspace/>
+    ? <SwitchesVariablesWorkspace onClose={onClose}/>
     : <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress aria-label={'Opening the switches and variables'}/></Box>;
 };
 
