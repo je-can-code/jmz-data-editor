@@ -25,6 +25,7 @@ import type { DocumentKey } from '../../core/model/documentKeys.ts';
 import type { PatchPath } from '../../core/model/patches.ts';
 import type { RmmzEventCommand } from '../../core/model/rmmzTypes.ts';
 import { useMapEditorServices } from '../../services/MapEditorServicesContext.tsx';
+import { useToldMessage } from '../windowTelling.ts';
 import { SoundPlayerContext, useCommandListResources } from './commandListResources.ts';
 import { CommandRow, INDENT_PX } from './CommandRow.tsx';
 import { CommandRowEditor } from './CommandRowEditor.tsx';
@@ -350,7 +351,10 @@ const CommandList = (props: CommandListProps) =>
   const [ search, setSearch ] = useState<SearchState | null>(null);
   const [ drag, setDrag ] = useState<DragState | null>(null);
   const [ menu, setMenu ] = useState<MenuState | null>(null);
-  const [ notice, setNotice ] = useState<string | null>(null);
+
+  // what went wrong is told to the window the list sits in too, so a Save and close that brought it about, handing over
+  // an edit the list then refused, stays open to show it.
+  const [ notice, setNotice ] = useToldMessage();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rowElements = useRef(new Map<number, HTMLElement>());
 

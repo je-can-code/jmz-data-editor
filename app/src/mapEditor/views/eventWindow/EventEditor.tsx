@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, Divider, Snackbar, Stack, Typography } from '@mui/material';
 import { blueprintLinkOf } from '../../core/blueprints/blueprintLink.ts';
 import { BLUEPRINTS_DOCUMENT, blueprintIn } from '../../core/blueprints/blueprints.ts';
@@ -37,6 +37,8 @@ import { commitTyping } from '../commitTyping.ts';
 import { GraphicPicker } from '../eventPage/GraphicPicker.tsx';
 import { MovementSettings } from '../eventPage/MovementSettings.tsx';
 import { eventWindowTitle } from '../mapEditorViews.ts';
+import { saveThenClose } from '../saveThenClose.ts';
+import { useWindowTelling, WindowTellingContext } from '../windowTelling.ts';
 import { EventHeader } from './EventHeader.tsx';
 import { useReadyMark } from './eventWindowMarks.ts';
 import { KindPageSection } from './KindPageSection.tsx';
@@ -142,13 +144,15 @@ const mapNameOf = (hub: DocumentHub, mapId: number, mapNames: readonly string[] 
  * and the header lists it), lands at once in every other window holding the map, and Ctrl+S saves the map. The page
  * shown is followed by the page itself rather than its place, so pages added or taken away in front of it, in any window,
  * never put another page in its stead. The map must be held by the window's hub; an event that goes from the map while
- * its window is open says so, and comes back if an undo elsewhere brings it back.
- * @param {{ target: EventWindowTarget }} props The event.
+ * its window is open says so, and comes back if an undo elsewhere brings it back. Filling a window of its own, it also
+ * saves and closes in one press (see saveThenClose).
+ * @param {{ target: EventWindowTarget, onClose?: () => void }} props The event, and what closing its window means, left
+ * out where the editor does not fill a window of its own.
  * @returns {React.JSX.Element} The editor.
  */
-const EventEditor = (props: { readonly target: EventWindowTarget }) =>
+const EventEditor = (props: { readonly target: EventWindowTarget; readonly onClose?: () => void }) =>
 {
-  const { target } = props;
+  const { target, onClose } = props;
   const services = useMapEditorServices();
   const { hub, api, pluginHeaders } = services;
 
@@ -175,8 +179,28 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
   // the graphic picker reads the server and the names the way the hand-built command editors do.
   const environment = useMemo<HandBuiltEditorEnvironment>(() => ({ api, headers: pluginHeaders, names: kind => namedRows(names, kind) }), [ api, pluginHeaders, names ]);
   const [ shown, setShown ] = useState<ShownPage>({ page: null, place: 0 });
-  const [ notice, setNotice ] = useState<Notice | null>(null);
+  const [ notice, setShownNotice ] = useState<Notice | null>(null);
   const [ saving, setSaving ] = useState(false);
+
+  // every message the window tells, its own and those its parts tell beneath a field or in a list, is counted as it is
+  // told, so Save and close can see one told while what was being typed was handed over, which can only be why it was
+  // refused, and a refused value still standing in its box (see saveThenClose); a save can see one told while it waited
+  // on the blueprints' writes.
+  const telling = useWindowTelling();
+
+  /**
+   * Shows a message for the author, counting it as told, or clears the one shown.
+   * @param {Notice | null} next The message, or null to clear it.
+   */
+  const setNotice = useCallback((next: Notice | null) =>
+  {
+    if (next !== null)
+    {
+      telling.tell();
+    }
+
+    setShownNotice(next);
+  }, [ telling ]);
 
   const event = readTargetEvent(hub, target);
   const eventName = event === null ? null : event.name;
@@ -191,10 +215,10 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
     {
       setNotice({ message: hubEvent.message, severity: 'warning' });
     }
-  }), [ hub ]);
+  }), [ hub, setNotice ]);
 
   // a change to a blueprint that could not be written says why too.
-  useEffect(() => (blueprintWriter === null ? undefined : blueprintWriter.onProblem(message => setNotice({ message, severity: 'error' }))), [ blueprintWriter ]);
+  useEffect(() => (blueprintWriter === null ? undefined : blueprintWriter.onProblem(message => setNotice({ message, severity: 'error' }))), [ blueprintWriter, setNotice ]);
 
   // an event on the map means its map is held; the picker's tileset follows the map's own.
   const tileset = useTilesetRow(api, event === null ? 0 : hub.map(key).tilesetId);
@@ -282,34 +306,61 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
 
   /**
    * Saves the map, with whatever the author is typing; a map waiting for a choice about changes made elsewhere is held
-   * back, and says so. An event of a blueprint is written with its copies as it changes, so saving it waits for that.
+   * back, and says so. An event of a blueprint is written with its copies as it changes, so saving it waits for that; a
+   * change the disk refuses meanwhile is taken back and told, and the save then has not landed as the author meant it,
+   * so what was told stays in view rather than going under "Saved.".
+   * @returns {Promise<boolean>} Settles on whether the save landed: written, or nothing to write. A save already under
+   * way settles on false, as do one held back, one that failed and one that told of anything on the way, each of which
+   * says why; it never rejects.
    */
-  const save = () =>
+  const save = (): Promise<boolean> =>
   {
     commitTyping();
     if (saving)
     {
-      return;
+      return Promise.resolve(false);
     }
 
+    // whatever is told from here until the save settles, such as a change to a blueprint the disk refused, is news the
+    // author needs before anything else.
+    const toldBefore = telling.told();
     setSaving(true);
-    saveTargetMap(hub, target, blueprintWriter === null ? null : () => blueprintWriter.whenWritten())
+    return saveTargetMap(hub, target, blueprintWriter === null ? null : () => blueprintWriter.whenWritten())
       .then(outcome =>
       {
         if (outcome.ok === false)
         {
           setNotice({ message: outcome.message, severity: 'error' });
-          return;
+          return false;
+        }
+
+        if (telling.told() !== toldBefore)
+        {
+          return false;
         }
 
         if (outcome.saved)
         {
           setNotice({ message: 'Saved.', severity: 'success' });
         }
+
+        return true;
       })
-      .catch((error: unknown) => setNotice({ message: `The map was not saved: ${(error as Error).message}`, severity: 'error' }))
+      .catch((error: unknown) =>
+      {
+        setNotice({ message: `The map was not saved: ${(error as Error).message}`, severity: 'error' });
+        return false;
+      })
       .finally(() => setSaving(false));
   };
+
+  // filling a window of its own, the editor saves and closes in one press; mounted anywhere else, it offers no such thing.
+  const saveAndClose = onClose === undefined
+    ? undefined
+    : () =>
+    {
+      saveThenClose({ telling, save, close: onClose });
+    };
 
   const undo = () => router.undo(history).then(takeHistory).catch(() => undefined);
   const redo = () => router.redo(history).then(takeHistory).catch(() => undefined);
@@ -345,7 +396,7 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
     run(() => editPageItself(hub, target, page, edit));
   };
 
-  return (
+  const editor = (
     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }} data-testid={'event-editor'}>
       <EventHeader
         event={event}
@@ -359,6 +410,7 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
         onRedo={redo}
         onJump={stepId => router.jumpTo(history, stepId).then(takeHistory).catch(() => undefined)}
         onSave={save}
+        onSaveAndClose={saveAndClose}
       />
       <PageTabs
         target={target}
@@ -465,6 +517,9 @@ const EventEditor = (props: { readonly target: EventWindowTarget }) =>
       </Snackbar>
     </Box>
   );
+
+  // everything in the window tells the window what it refuses, for Save and close to see.
+  return <WindowTellingContext.Provider value={telling}>{editor}</WindowTellingContext.Provider>;
 };
 
 export { EventEditor };

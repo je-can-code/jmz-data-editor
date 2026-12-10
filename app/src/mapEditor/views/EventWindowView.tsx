@@ -8,11 +8,16 @@ import { EventEditor } from './eventWindow/EventEditor.tsx';
 import { EVENT_WINDOW_MARKS, markOnce } from './eventWindow/eventWindowMarks.ts';
 
 /**
- * What an event window is showing.
+ * What an event window is showing, and what closing it means.
  */
 type EventWindowViewProps = {
   readonly mapId: number;
   readonly eventId: number;
+
+  /**
+   * Closes the window, once a Save and close has landed; left out, the editor offers no Save and close.
+   */
+  readonly onClose?: () => void;
 };
 
 /**
@@ -21,12 +26,12 @@ type EventWindowViewProps = {
  * event editor, which shares that one live map with every other window. The map is the only document it holds: what
  * else the editor reads, such as the graphic picker's tileset, it reads without holding. An event of a blueprint opened
  * as a map holds the blueprints too, which name the blueprint and say what it keeps.
- * @param {EventWindowViewProps} props The map and event.
+ * @param {EventWindowViewProps} props The map and event, and what closing the window means.
  * @returns {React.JSX.Element} The window's content.
  */
 const EventWindowView = (props: EventWindowViewProps) =>
 {
-  const { mapId, eventId } = props;
+  const { mapId, eventId, onClose } = props;
   const { hub, openDocument } = useMapEditorServices();
   const key = mapDocumentKey(mapId);
   const blueprint = isBlueprintMapId(mapId);
@@ -75,7 +80,7 @@ const EventWindowView = (props: EventWindowViewProps) =>
   }
 
   return ready
-    ? <EventEditor target={{ mapId, eventId }}/>
+    ? <EventEditor target={{ mapId, eventId }} onClose={onClose}/>
     : <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress aria-label={'Opening the event'}/></Box>;
 };
 

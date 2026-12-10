@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId } from 'react';
 import {
   Autocomplete,
   Box,
@@ -23,6 +23,7 @@ import { fileSourceOf } from '../../core/files/fileChoices.ts';
 import { isJsonObject, type JsonValue } from '../../core/model/json.ts';
 import { FilePicker } from '../files/FilePicker.tsx';
 import { PlaySoundButton } from '../files/PlaySoundButton.tsx';
+import { useToldMessage } from '../windowTelling.ts';
 import { CommitTextField } from './CommitTextField.tsx';
 import type { SoundPlayer } from './commandListResources.ts';
 
@@ -429,15 +430,15 @@ const FileNameControl = (props: FieldControlProps) =>
 };
 
 /**
- * Edits any value as JSON, for inputs no simpler control fits. Text that is not JSON is shown as a problem and
- * never saved.
+ * Edits any value as JSON, for inputs no simpler control fits. Text that is not JSON is shown as a problem, told to the
+ * window it sits in, and never saved.
  * @param {FieldControlProps} props The control's props.
  * @returns {React.JSX.Element} The control.
  */
 const JsonControl = (props: FieldControlProps) =>
 {
   const { field, value, onChange } = props;
-  const [ problem, setProblem ] = useState<string | null>(null);
+  const [ problem, setProblem ] = useToldMessage();
   return (
     <CommitTextField
       label={field.label}

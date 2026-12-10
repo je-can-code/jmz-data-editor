@@ -22,7 +22,9 @@ import { SwitchesVariablesView } from '../../../../src/mapEditor/views/switchesV
  * The Switches & Variables window lists every switch and every variable by number and name, unnamed ones included, each
  * list searchable by number or name. A name is a real edit to System.json: one step in the names' own history, which the
  * window's Undo and Redo, and Ctrl+Z and Ctrl+Y, step through, and which its Save, or Ctrl+S, writes the way the editor
- * writes everything. The maximum adds or takes away switches and variables at the end, as one step too.
+ * writes everything. Filling a window of its own, Save and close writes them and closes the window once they are written,
+ * staying open to say why when the save is held back or fails, or a value being typed is refused. The maximum adds or
+ * takes away switches and variables at the end, as one step too.
  *
  * Beside each name sits the preview, which is never written into the game: a switch's on and off toggle and a variable's
  * value, both changing the window's preview at once, which every map judges its events' pages against. The window says
@@ -50,10 +52,11 @@ describe('SwitchesVariablesView', () =>
   /**
    * Renders the window over a real hub, a window preview and a window's plugin modules, none of them switched on unless
    * the test says.
-   * @param {object} options Whether the hub holds the names already, what opening them does, the store, and the modules.
+   * @param {object} options Whether the hub holds the names already, what opening them does, the store, the modules, and
+   * what closing the window does, left out for a window offering no Save and close.
    * @returns {object} The hub, the store, the preview, the opener and the modules.
    */
-  const renderView = (options: { held?: boolean; open?: () => Promise<unknown>; store?: DocumentStore; modules?: PluginModuleRegistry } = {}) =>
+  const renderView = (options: { held?: boolean; open?: () => Promise<unknown>; store?: DocumentStore; modules?: PluginModuleRegistry; onClose?: () => void } = {}) =>
   {
     const store = options.store ?? { load: vi.fn(async () => buildSystem()), save: vi.fn(async () => undefined) };
     const hub = new DocumentHub({ clientId: 'window-names', store });
@@ -68,10 +71,24 @@ describe('SwitchesVariablesView', () =>
     const services = { hub, preview, openDocument, modules } as unknown as MapEditorServices;
     render(
       <MapEditorServicesProvider services={services}>
-        <SwitchesVariablesView/>
+        <SwitchesVariablesView onClose={options.onClose}/>
       </MapEditorServicesProvider>
     );
     return { hub, store, preview, openDocument, modules };
+  };
+
+  /**
+   * Lets everything the window has under way settle, however long its chain of promises.
+   */
+  const drain = async (): Promise<void> =>
+  {
+    await act(async () =>
+    {
+      await new Promise(resolve =>
+      {
+        setTimeout(resolve, 0);
+      });
+    });
   };
 
   /**
@@ -276,6 +293,110 @@ describe('SwitchesVariablesView', () =>
     // Assert.
     expect([ screen.getByRole('alert').textContent, vi.mocked(store.save).mock.calls.length, hub.isDirty(SYSTEM_KEY) ])
       .toStrictEqual([ 'The names were not saved: they are waiting for a choice about changes made elsewhere.', 0, true ]);
+  });
+
+  it('saves and closes in one press, with a name still being typed, closing only once the names are written', async () =>
+  {
+    // Arrange: switch 2's name typed, the box never left, and a write that waits until told to land.
+    let land: () => void = () => undefined;
+    const store: DocumentStore = {
+      load: vi.fn(async () => buildSystem()),
+      save: vi.fn(() => new Promise<void>(resolve =>
+      {
+        land = resolve;
+      })),
+    };
+    const onClose = vi.fn();
+    const { hub } = renderView({ store, onClose });
+    const field = screen.getByLabelText('Name of switch 2');
+    field.focus();
+    fireEvent.change(field, { target: { value: 'mayor wolf defeated.' } });
+
+    // Act: pressed, then the write lands.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+    const closedMidWrite = onClose.mock.calls.length;
+    land();
+    await drain();
+
+    // Assert: the name typed was written, and the window closed once, after the write.
+    expect([
+      vi.mocked(store.save).mock.calls.map(([ , content ]) => (content as { switches: string[] }).switches[2]),
+      closedMidWrite,
+      onClose.mock.calls.length,
+      hub.isDirty(SYSTEM_KEY),
+    ])
+      .toStrictEqual([ [ 'mayor wolf defeated.' ], 0, 1, false ]);
+  });
+
+  it('stays open when Save and close finds the names waiting for a choice about changes made elsewhere, saying so', async () =>
+  {
+    // Arrange: switch 1 renamed while System.json changed on disk.
+    const onClose = vi.fn();
+    const { hub, store } = renderView({ onClose });
+    typeAndLeave('Name of switch 1', 'partner');
+    act(() => hub.flagConflict(SYSTEM_KEY, { kind: 'disk', content: buildSystem() }));
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert.
+    expect([ screen.getByRole('alert').textContent, vi.mocked(store.save).mock.calls.length, onClose.mock.calls.length ])
+      .toStrictEqual([ 'The names were not saved: they are waiting for a choice about changes made elsewhere.', 0, 0 ]);
+  });
+
+  it('stays open when the write behind a Save and close fails, saying so', async () =>
+  {
+    // Arrange: a server refusing the save, and switch 1 renamed.
+    const store: DocumentStore = { load: vi.fn(async () => buildSystem()), save: vi.fn(async () => Promise.reject(new Error('disk full'))) };
+    const onClose = vi.fn();
+    const { hub } = renderView({ store, onClose });
+    typeAndLeave('Name of switch 1', 'partner');
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert.
+    expect([ screen.getByRole('alert').textContent, hub.isDirty(SYSTEM_KEY), onClose.mock.calls.length ])
+      .toStrictEqual([ 'The names were not saved: disk full', true, 0 ]);
+  });
+
+  it('stays open, writing nothing, when Save and close finds a maximum still being typed refused, saying why', async () =>
+  {
+    // Arrange: switch 2 named, which leaves the names unsaved, then the switches' maximum typed down past switch 3's
+    // name, the box never left.
+    const onClose = vi.fn();
+    const { store } = renderView({ onClose });
+    typeAndLeave('Name of switch 2', 'mayor wolf defeated.');
+    const [ switchMaximum ] = screen.getAllByLabelText('Maximum');
+    switchMaximum.focus();
+    fireEvent.change(switchMaximum, { target: { value: '2' } });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and close' }));
+    await drain();
+
+    // Assert: the refusal is told, and the window neither saved nor closed.
+    expect([ screen.getByRole('alert').textContent, vi.mocked(store.save).mock.calls.length, onClose.mock.calls.length ])
+      .toStrictEqual([
+        'Switch 3 is still named "after the vampire", so the switches cannot go below 3. Clear the names above the new maximum first.',
+        0,
+        0,
+      ]);
+  });
+
+  it('offers no Save and close where the view does not fill a window of its own', () =>
+  {
+    // Arrange: nothing beyond a render given no way to close.
+
+    // Act.
+    renderView();
+
+    // Assert.
+    expect([ screen.queryByRole('button', { name: 'Save' }) !== null, screen.queryByRole('button', { name: 'Save and close' }) ])
+      .toStrictEqual([ true, null ]);
   });
 
   it('puts a problem away once it is dismissed', async () =>
