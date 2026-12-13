@@ -70,6 +70,8 @@ import { useRowDrag } from '@presentation/hooks/useRowDrag.ts';
 import ConfigFilenames from '@core/enums/ConfigFilenames.ts';
 import { categoryDeleteCheck, tagDeleteCheck } from '@services/quests/QuestListChecks.ts';import { RowSelector } from '@services/rows/RowSelector.ts';
 import { keyedByKey, RowIdentities } from '@services/rows/RowIdentity.ts';
+import { clonedObjectiveKey, newObjectiveKey, objectiveKeyWarning, otherObjectiveKeys } from '@services/quests/ObjectiveKeys.ts';
+import { CLEAN_KEY_LISTS } from '@services/rows/KeyNormalizers.ts';
 import Configuration = Questopedia.Configuration;
 import OmniQuest = Questopedia.OmniQuest;
 import OmniTag = Questopedia.OmniTag;
@@ -238,10 +240,15 @@ const QuestBoard = () =>
     patchQuest({ tagKeys: sorted });
   };
 
-  const buildNewObjective = (id: number): OmniObjective =>
+  /**
+   * The content of a brand-new objective, under the key minted for it.
+   * @param {string} key The objective's key, which no other objective in its quest uses.
+   * @returns {OmniObjective} The objective.
+   */
+  const buildNewObjective = (key: string): OmniObjective =>
   {
     return {
-      id,
+      key,
       type: OmniObjectiveType.Indiscriminate,
       description: 'Do the needful.',
       logs: { inactive: '', active: '', completed: '', failed: '', missed: '' },
@@ -272,18 +279,19 @@ const QuestBoard = () =>
       categoryKey: categories.at(0)?.key ?? '',
       recommendedLevel: 0,
       unknownHint: '',
-      objectives: [ buildNewObjective(0) ],
+      objectives: [ buildNewObjective(newObjectiveKey([])) ],
     } as OmniQuest;
   };
 
-  const handleAddNewObjective = (insertAt: number, newId: number) =>
+  const handleAddNewObjective = (insertAt: number) =>
   {
     if (!selectedQuest) return;
-    const newObjective = buildNewObjective(newId);
+
+    // the new objective is keyed apart from every other; its place in the list is its order.
+    const newObjective = buildNewObjective(newObjectiveKey(objectives));
     const updatedObjectives = objectives.toSpliced(insertAt, 0, newObjective);
-    const renumbered = updatedObjectives.map((obj, i) => ({ ...obj, id: i }));
-    setObjectives(renumbered);
-    updateQuest({ ...selectedQuest, objectives: renumbered } as OmniQuest, selectedQuestIndex);
+    setObjectives(updatedObjectives);
+    updateQuest({ ...selectedQuest, objectives: updatedObjectives } as OmniQuest, selectedQuestIndex);
     setExpandedObjectiveIdx(insertAt);
   };
 
@@ -291,14 +299,16 @@ const QuestBoard = () =>
   {
     if (!selectedQuest) return;
     const original = objectives[idx];
+
+    // the copy takes a key of its own, since events could never tell two objectives sharing one apart.
     const cloned = {
       ...original,
+      key: clonedObjectiveKey(original, objectives),
       description: `${original.description} (COPY)`,
     } as OmniObjective;
     const updatedObjectives = objectives.toSpliced(idx + 1, 0, cloned);
-    const renumbered = updatedObjectives.map((obj, i) => ({ ...obj, id: i }));
-    setObjectives(renumbered);
-    updateQuest({ ...selectedQuest, objectives: renumbered } as OmniQuest, selectedQuestIndex);
+    setObjectives(updatedObjectives);
+    updateQuest({ ...selectedQuest, objectives: updatedObjectives } as OmniQuest, selectedQuestIndex);
     setExpandedObjectiveIdx(idx + 1);
   };
 
@@ -311,34 +321,35 @@ const QuestBoard = () =>
       return;
     }
     const updatedObjectives = objectives.toSpliced(idx, 1);
-    const renumbered = updatedObjectives.map((obj, i) => ({ ...obj, id: i }));
-    setObjectives(renumbered);
-    updateQuest({ ...selectedQuest, objectives: renumbered } as OmniQuest, selectedQuestIndex);
-    if (expandedObjectiveIdx !== null && expandedObjectiveIdx >= renumbered.length)
+    setObjectives(updatedObjectives);
+    updateQuest({ ...selectedQuest, objectives: updatedObjectives } as OmniQuest, selectedQuestIndex);
+    if (expandedObjectiveIdx !== null && expandedObjectiveIdx >= updatedObjectives.length)
     {
-      setExpandedObjectiveIdx(Math.max(0, renumbered.length - 1));
+      setExpandedObjectiveIdx(Math.max(0, updatedObjectives.length - 1));
     }
   };
 
   const handleMoveObjectiveUp = (idx: number) =>
   {
     if (!selectedQuest || idx === 0) return;
+
+    // moving changes only the order; every objective keeps its key, so events still reach the same one.
     const updated = [...objectives];
     [ updated[idx - 1], updated[idx] ] = [ updated[idx], updated[idx - 1] ];
-    const renumbered = updated.map((obj, i) => ({ ...obj, id: i }));
-    setObjectives(renumbered);
-    updateQuest({ ...selectedQuest, objectives: renumbered } as OmniQuest, selectedQuestIndex);
+    setObjectives(updated);
+    updateQuest({ ...selectedQuest, objectives: updated } as OmniQuest, selectedQuestIndex);
     setExpandedObjectiveIdx(idx - 1);
   };
 
   const handleMoveObjectiveDown = (idx: number) =>
   {
     if (!selectedQuest || idx >= objectives.length - 1) return;
+
+    // moving changes only the order; every objective keeps its key, so events still reach the same one.
     const updated = [...objectives];
     [ updated[idx], updated[idx + 1] ] = [ updated[idx + 1], updated[idx] ];
-    const renumbered = updated.map((obj, i) => ({ ...obj, id: i }));
-    setObjectives(renumbered);
-    updateQuest({ ...selectedQuest, objectives: renumbered } as OmniQuest, selectedQuestIndex);
+    setObjectives(updated);
+    updateQuest({ ...selectedQuest, objectives: updated } as OmniQuest, selectedQuestIndex);
     setExpandedObjectiveIdx(idx + 1);
   };
 
@@ -717,7 +728,7 @@ const QuestBoard = () =>
                       <IconButton
                         size={'small'}
                         color={'success'}
-                        onClick={() => handleAddNewObjective(objectives.length, objectives.length)}
+                        onClick={() => handleAddNewObjective(objectives.length)}
                       >
                         <Add/>
                       </IconButton>
@@ -758,7 +769,7 @@ const QuestBoard = () =>
                                 color={'text.secondary'}
                                 sx={{ fontFamily: 'monospace', flexShrink: 0 }}
                               >
-                                #{idx}
+                                {objective.key}
                               </Typography>
                               <Typography variant={'body2'} noWrap sx={{ flex: 1, minWidth: 0 }}>
                                 {objective.description}
@@ -830,6 +841,16 @@ const QuestBoard = () =>
                           <AccordionDetails sx={{ pt: 1.5, pb: 2, px: 2 }}>
                             <Stack spacing={2}>
                               <Stack direction={'row'} spacing={2} alignItems={'center'} flexWrap={'wrap'} useFlexGap>
+                                <Box sx={{ width: 220, flexShrink: 0 }}>
+                                  <KeyTextField
+                                    value={objective.key}
+                                    onChange={(input) => patchObjective(idx, { key: input })}
+                                    normalize={CLEAN_KEY_LISTS.objectives.normalize}
+                                    takenKeys={otherObjectiveKeys(objectives, idx)}
+                                    warning={objectiveKeyWarning(objective.key)}
+                                  />
+                                </Box>
+
                                 <FormControl size={'small'} sx={{ minWidth: 160 }}>
                                   <InputLabel>Objective Type</InputLabel>
                                   <Select

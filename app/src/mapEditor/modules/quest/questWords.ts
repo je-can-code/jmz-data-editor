@@ -38,7 +38,7 @@ const questWords = (tag: QuestTag, quest: TrackedQuest | null): string =>
 {
   const name = quest === null ? '' : shownNameOf(quest);
   return name === ''
-    ? `quest ${tag.written}`
+    ? `quest ${tag.key}`
     : `"${name}"`;
 };
 
@@ -63,8 +63,9 @@ const missingWords = (tag: QuestTag, quest: TrackedQuest | null): string =>
 
 /**
  * Words when a quest tag holds, as an author would say it, so a panel can say when a page shows: "while \"Herbalist
- * Delivery\" is active", "while objective 2 of \"Herbalist Delivery\" is completed". A quest or an objective the game
- * does not have is named as the tag writes it, and said to be missing.
+ * Delivery\" is active", "while objective ask-millie of \"Herbalist Delivery\" is completed". An objective is named by
+ * its key, as events name it. A quest or an objective the game does not have is named as the tag writes it, and said to
+ * be missing.
  * @param {QuestTag} tag The tag.
  * @param {QuestLog} log The quests the game tracks.
  * @returns {string} The words.
@@ -74,7 +75,7 @@ const questTagWords = (tag: QuestTag, log: QuestLog): string =>
   const quest = questOf(tag, log);
   const named = questWords(tag, quest);
   const subject = waitsOnObjective(tag)
-    ? `objective ${tag.objectiveId} of ${named}`
+    ? `objective ${tag.objectiveKey} of ${named}`
     : named;
   return `while ${subject} is ${tag.state}${missingWords(tag, quest)}`;
 };

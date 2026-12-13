@@ -51,16 +51,17 @@ describe('questModule', () =>
   };
 
   /**
-   * The project's quests as the server serves them: a delivery with objectives 0 to 2, and its sequel with objective 7.
+   * The project's quests as the server serves them: a delivery picking, carrying and handing over, and its sequel with a
+   * rest the delivery lacks.
    */
   const CONFIG = {
     quests: [
       {
         name: 'Herbalist Delivery',
         key: 'herbalist_delivery',
-        objectives: [ { id: 0, description: 'Pick the herbs.' }, { id: 1, description: 'Carry them to town.' }, { id: 2, description: 'Hand them over.' } ],
+        objectives: [ { key: 'pick', description: 'Pick the herbs.' }, { key: 'carry', description: 'Carry them to town.' }, { key: 'hand-over', description: 'Hand them over.' } ],
       },
-      { name: 'Herbalist Delivery II', key: 'herbalist_delivery_2', objectives: [ { id: 7, description: 'Rest.' } ] },
+      { name: 'Herbalist Delivery II', key: 'herbalist_delivery_2', objectives: [ { key: 'rest', description: 'Rest.' } ] },
     ],
     tags: [],
     categories: [],
@@ -132,9 +133,9 @@ describe('questModule', () =>
 
     it('holds a page on a fresh save while what it waits on is to be inactive, never following the clock, and says when', () =>
     {
-      // Arrange: a page offering the delivery, waiting for it to be inactive; and one waiting for objective 2 to be.
+      // Arrange: a page offering the delivery, waiting for it to be inactive; and one waiting for its handing over to be.
       const condition = questPageCondition(newGameQuestLog(CONFIG));
-      const pages = [ commented([ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ]), commented([ '<pageQuestCondition:[herbalist_delivery, 2, inactive]>' ]) ];
+      const pages = [ commented([ '<pageQuestCondition:[herbalist_delivery, inactive]>' ]), commented([ '<pageQuestCondition:[herbalist_delivery, hand-over, inactive]>' ]) ];
 
       // Act.
       const tests = pages.map(shown => condition.read(shown) as PageTest);
@@ -143,21 +144,21 @@ describe('questModule', () =>
       expect(tests.map(test => [ test.holds({ timeOfDay: 840 }), test.holds({ timeOfDay: 1320 }), test.followsClock, test.words ]))
         .toStrictEqual([
           [ true, true, false, [ 'while "Herbalist Delivery" is inactive' ] ],
-          [ true, true, false, [ 'while objective 2 of "Herbalist Delivery" is inactive' ] ],
+          [ true, true, false, [ 'while objective hand-over of "Herbalist Delivery" is inactive' ] ],
         ]);
     });
 
     it('holds back on a fresh save a page waiting for a quest or an objective to be under way, done, failed or missed', () =>
     {
-      // Arrange: the delivery active; objective 2 active, then in each later state; the delivery completed.
+      // Arrange: the delivery active; its handing over active, then in each later state; the delivery completed.
       const condition = questPageCondition(newGameQuestLog(CONFIG));
       const lines = [
         '<pageQuestCondition:[herbalist_delivery]>',
-        '<pageQuestCondition:[herbalist_delivery, 2]>',
-        '<pageQuestCondition:[herbalist_delivery, 2, completed]>',
-        '<pageQuestCondition:[herbalist_delivery, 2, failed]>',
-        '<pageQuestCondition:[herbalist_delivery, 2, missed]>',
-        '<pageQuestCondition:[herbalist_delivery, -1, completed]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over, completed]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over, failed]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over, missed]>',
+        '<pageQuestCondition:[herbalist_delivery, completed]>',
       ];
 
       // Act.
@@ -170,9 +171,9 @@ describe('questModule', () =>
 
     it('holds back a page waiting on a quest the game does not track, or an objective another quest has, saying so', () =>
     {
-      // Arrange: objective 7 is the sequel's, and the third quest is none of the project's.
+      // Arrange: the rest is the sequel's, and the third quest is none of the project's.
       const condition = questPageCondition(newGameQuestLog(CONFIG));
-      const pages = [ commented([ '<pageQuestCondition:[herbalist_delivery, 7, inactive]>' ]), commented([ '<pageQuestCondition:[herbalist_delivery_3, -1, inactive]>' ]) ];
+      const pages = [ commented([ '<pageQuestCondition:[herbalist_delivery, rest, inactive]>' ]), commented([ '<pageQuestCondition:[herbalist_delivery_3, inactive]>' ]) ];
 
       // Act.
       const tests = pages.map(shown => condition.read(shown) as PageTest);
@@ -180,7 +181,7 @@ describe('questModule', () =>
       // Assert.
       expect(tests.map(test => [ test.holds({ timeOfDay: 840 }), test.words ]))
         .toStrictEqual([
-          [ false, [ 'while objective 7 of "Herbalist Delivery" is inactive (no such objective)' ] ],
+          [ false, [ 'while objective rest of "Herbalist Delivery" is inactive (no such objective)' ] ],
           [ false, [ 'while quest herbalist_delivery_3 is inactive (no such quest)' ] ],
         ]);
     });
@@ -190,8 +191,8 @@ describe('questModule', () =>
       // Arrange: a page waiting on the delivery twice, on its sequel, and on a quest the game does not track.
       const condition = questPageCondition(newGameQuestLog(CONFIG));
       const shown = commented([
-        '<pageQuestCondition:[herbalist_delivery, -1, inactive]>',
-        '<pageQuestCondition:[herbalist_delivery, 1]>',
+        '<pageQuestCondition:[herbalist_delivery, inactive]>',
+        '<pageQuestCondition:[herbalist_delivery, carry]>',
         '<pageQuestCondition:[herbalist_delivery_2]>',
         '<pageQuestCondition:[herbalist_delivery_3]>',
       ]);
@@ -206,19 +207,19 @@ describe('questModule', () =>
 
     it('holds a page at the preview by each shape of the tag, and none of them on a fresh save', () =>
     {
-      // Arrange: the four shapes, each asked at a preview setting what one of them waits for: objective 1 under way,
-      // objective 2 under way, objective 2 completed, and the delivery completed of its own.
+      // Arrange: the four shapes, each asked at a preview setting what one of them waits for: the carrying under way,
+      // the handing over under way, the handing over completed, and the delivery completed of its own.
       const condition = questPageCondition(newGameQuestLog(CONFIG));
       const tests = [
         '<pageQuestCondition:[herbalist_delivery]>',
-        '<pageQuestCondition:[herbalist_delivery, 2]>',
-        '<pageQuestCondition:[herbalist_delivery, 2, completed]>',
-        '<pageQuestCondition:[herbalist_delivery, -1, completed]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over]>',
+        '<pageQuestCondition:[herbalist_delivery, hand-over, completed]>',
+        '<pageQuestCondition:[herbalist_delivery, completed]>',
       ].map(line => condition.read(commented([ line ])) as PageTest);
       const settings: JsonValue[] = [
-        { objectives: { 1: 'active' } },
-        { objectives: { 2: 'active' } },
-        { objectives: { 2: 'completed' } },
+        { objectives: { carry: 'active' } },
+        { objectives: { 'hand-over': 'active' } },
+        { objectives: { 'hand-over': 'completed' } },
         { state: 'completed' },
       ];
       const previews = settings.map(value => GamePreview.FRESH.with('quest.states', 'herbalist_delivery', value));
@@ -226,8 +227,8 @@ describe('questModule', () =>
       // Act.
       const held = tests.map(test => [ ...previews.map(preview => test.holds({ timeOfDay: 840, preview })), test.holds({ timeOfDay: 840 }) ]);
 
-      // Assert: the quest under way, objective 2 under way, objective 2 completed, the quest completed; down, each at the
-      // four previews and then on a fresh save.
+      // Assert: the quest under way, the handing over under way, the handing over completed, the quest completed; down,
+      // each at the four previews and then on a fresh save.
       expect(held)
         .toStrictEqual([
           [ true, true, true, false, false ],
@@ -240,7 +241,7 @@ describe('questModule', () =>
 
   it('judges again only the events whose pages read a quest the preview changed, and shows each its new page', () =>
   {
-    // Arrange: a giver of the delivery, offering it and then waiting on objective 1; a giver of the sequel, whose key
+    // Arrange: a giver of the delivery, offering it and then waiting on its carrying; a giver of the sequel, whose key
     // differs only by a suffix, alike; and a lamp reading no quest. Every page's quest test notes its event when asked.
     const condition = questPageCondition(newGameQuestLog(CONFIG));
     const owners = new Map<RmmzEventPage, number>();
@@ -262,15 +263,15 @@ describe('questModule', () =>
           };
       },
     };
-    const giver = (id: number, key: string) => event(id, [ commented([]), commented([ `<pageQuestCondition:[${key}, -1, inactive]>` ]), commented([ `<pageQuestCondition:[${key}, 1]>` ]) ]);
+    const giver = (id: number, key: string) => event(id, [ commented([]), commented([ `<pageQuestCondition:[${key}, inactive]>` ]), commented([ `<pageQuestCondition:[${key}, carry]>` ]) ]);
     const events = [ giver(1, 'herbalist_delivery'), giver(2, 'herbalist_delivery_2'), event(3, [ commented([ '<light:[2]>' ]) ]) ];
     events.forEach(each => each.pages.forEach(shown => owners.set(shown, each.id)));
     const pages = new ShownPages({ save: { party: [ 1, 2 ] }, conditions: [ noting ] }, 840);
     const before = events.map(each => pages.shownPage(each).index);
     asked.clear();
 
-    // Act: objective 1 of the delivery under way.
-    const turned = pages.setPreview(GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { 1: 'active' } }));
+    // Act: the delivery's carrying under way.
+    const turned = pages.setPreview(GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { carry: 'active' } }));
 
     // Assert: only the delivery's giver asked again, and moved on to the objective's page; the sequel's still offering.
     expect([ before, [ ...asked ], turned, events.map(each => pages.shownPage(each).index) ])
@@ -284,7 +285,7 @@ describe('questModule', () =>
     const [ condition ] = registry.pageConditions();
 
     // Act.
-    const test = condition.read(commented([ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ])) as PageTest;
+    const test = condition.read(commented([ '<pageQuestCondition:[herbalist_delivery, inactive]>' ])) as PageTest;
 
     // Assert.
     expect([ registry.notices().map(notice => notice.id), test.holds({ timeOfDay: 840 }) ])
@@ -294,14 +295,14 @@ describe('questModule', () =>
   it('shows a quest-giver offering its first quest on a fresh save, and judges it again at no hour the clock moves to', () =>
   {
     // Arrange: a quest-giver as the game ships them: a blank first page; its offer, waiting for the delivery to be
-    // inactive; the delivery under way at objective 1; and the sequel's offer, once the delivery is completed.
+    // inactive; the delivery under way at its carrying; and the sequel's offer, once the delivery is completed.
     const registry = registryOver([ questModule ], [ quests(true) ]);
     const pages = new ShownPages({ save: { party: [ 1, 2 ] }, conditions: registry.pageConditions() }, 840);
     const giver = event(52, [
       commented([]),
-      commented([ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ]),
-      commented([ '<pageQuestCondition:[herbalist_delivery, 1]>' ]),
-      commented([ '<pageQuestCondition:[herbalist_delivery_2, -1, inactive]>', '<pageQuestCondition:[herbalist_delivery, -1, completed]>' ]),
+      commented([ '<pageQuestCondition:[herbalist_delivery, inactive]>' ]),
+      commented([ '<pageQuestCondition:[herbalist_delivery, carry]>' ]),
+      commented([ '<pageQuestCondition:[herbalist_delivery_2, inactive]>', '<pageQuestCondition:[herbalist_delivery, completed]>' ]),
     ]);
     const shown = pages.shownPage(giver);
 
@@ -329,7 +330,7 @@ describe('questModule', () =>
     };
     registryOver([ listener, timeModule, questModule ], [ TIME, quests(true) ]);
     const shown = {
-      ...commented([ '<hourRangePage:18-5>', '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ]),
+      ...commented([ '<hourRangePage:18-5>', '<pageQuestCondition:[herbalist_delivery, inactive]>' ]),
       conditions: { ...page([]).conditions, switch1Valid: true, switch1Id: 24 },
     };
 

@@ -40,6 +40,22 @@ describe('KeyNormalizers.wordOrHyphen', () =>
   });
 });
 
+describe('KeyNormalizers.wordDotOrHyphen', () =>
+{
+  it('keeps letters, digits, underscores, dots and hyphens, lowercased', () =>
+  {
+    // Arrange
+    const typed = 'Ask Millie-2_v1.5!';
+
+    // Act
+    const cleaned = KeyNormalizers.wordDotOrHyphen(typed);
+
+    // Assert
+    expect(cleaned)
+      .toBe('askmillie-2_v1.5');
+  });
+});
+
 describe('KeyNormalizers.letters', () =>
 {
   it('keeps letters alone, lowercased', () =>
@@ -74,7 +90,7 @@ describe('CLEAN_KEY_LISTS', () =>
 
     // Assert
     expect(unchanged)
-      .toEqual([ true, true, true, true, true ]);
+      .toEqual([ true, true, true, true, true, true ]);
   });
 
   it('mints clone keys each list\'s cleaning leaves unchanged', () =>
@@ -93,6 +109,6 @@ describe('CLEAN_KEY_LISTS', () =>
 
     // Assert
     expect(unchanged)
-      .toEqual([ true, true, true, true, true ]);
+      .toEqual([ true, true, true, true, true, true ]);
   });
 });

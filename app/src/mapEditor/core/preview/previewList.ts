@@ -12,7 +12,7 @@ type PreviewOption = {
  */
 type PreviewChoice = {
   /**
-   * Names the choice within its entry, handed back when it changes, such as {@code quest} or an objective's id.
+   * Names the choice within its entry, handed back when it changes, such as a quest's own or an objective's key.
    */
   readonly id: string;
 

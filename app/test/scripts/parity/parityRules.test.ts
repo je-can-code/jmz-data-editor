@@ -181,10 +181,10 @@ const jTime = (status: boolean): PluginsJsEntry => ({
 const jQuests = (status: boolean): PluginsJsEntry => ({ name: 'j/omni/ext/J-OMNI-Quests', status, description: '', parameters: {} });
 
 /**
- * The game's quest config, as the game holds it: a delivery with objectives 0 and 1.
+ * The game's quest config, as the game holds it: a delivery that picks and then carries.
  */
 const QUESTS = {
-  quests: [ { name: 'Herbalist Delivery', key: 'herbalist_delivery', objectives: [ { id: 0 }, { id: 1 } ] } ],
+  quests: [ { name: 'Herbalist Delivery', key: 'herbalist_delivery', objectives: [ { key: 'pick' }, { key: 'carry' } ] } ],
   tags: [],
   categories: [],
 } as unknown as JsonValue;
@@ -674,11 +674,11 @@ describe('parityRules', () =>
 
   describe('parityPageRule over J-OMNI-Quests', () =>
   {
-    // a quest-giver: a blank first page, its offer while the delivery is inactive, and its errand while objective 1 is
+    // a quest-giver: a blank first page, its offer while the delivery is inactive, and its errand while its carrying is
     // active; and a door whose second page waits on switch 4.
     const map = mapFile(10, 10, {}, '', [
       null,
-      taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, 1]>' ] ]),
+      taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, carry]>' ] ]),
       taggedEvent(2, [ [], [] ], [ {}, { switch1Valid: true, switch1Id: 4 } ]),
     ]);
 
@@ -745,7 +745,7 @@ describe('parityRules', () =>
       // Arrange: a giver gated on its second and third pages; an event whose tag gates a choice; a plain sign.
       const map = mapFile(10, 10, {}, '', [
         null,
-        taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, 1]>' ] ]),
+        taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, carry]>' ] ]),
         taggedEvent(2, [ [ '<choiceQuestCondition:[herbalist_delivery]>' ] ]),
         taggedEvent(3, [ [ 'a sign' ] ]),
       ]);
@@ -766,7 +766,7 @@ describe('parityRules', () =>
       // Arrange: a giver over a new game's quests; a door whose second page waits on switch 4; a lamp lit by night.
       const map = mapFile(10, 10, {}, '', [
         null,
-        taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, 1]>' ] ]),
+        taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, carry]>' ] ]),
         taggedEvent(2, [ [], [] ], [ {}, { switch1Valid: true, switch1Id: 4 } ]),
         taggedEvent(3, [ [ '<light:[3]>' ], [ '<hourRangePage:18-5>' ] ]),
       ]);
@@ -839,7 +839,7 @@ describe('parityRules', () =>
     // the giver and the door, over a new game's quests.
     const map = mapFile(10, 10, {}, '', [
       null,
-      taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, -1, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, 1]>' ] ]),
+      taggedEvent(1, [ [], [ '<pageQuestCondition:[herbalist_delivery, inactive]>' ], [ '<pageQuestCondition:[herbalist_delivery, carry]>' ] ]),
       taggedEvent(2, [ [], [] ], [ {}, { switch1Valid: true, switch1Id: 4 } ]),
     ]);
     const rule = parityPageRule([ jQuests(true) ], [ 1 ], new Map([ [ 'quest', QUESTS ] ]));

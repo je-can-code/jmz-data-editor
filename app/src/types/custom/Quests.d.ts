@@ -23,7 +23,8 @@ declare namespace Questopedia
 
   interface OmniObjective
   {
-    id: number;
+    // the name events reach this objective by, unique within its quest; its place in the list is its order.
+    key: string;
     // Inline import type – this does NOT make the file a module
     type: import('../../core/enums/OmniObjectiveType.ts').OmniObjectiveType;
     description: string;

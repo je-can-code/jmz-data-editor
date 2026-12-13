@@ -12,21 +12,15 @@ type QuestState = 'inactive' | 'active' | 'completed' | 'failed' | 'missed';
  */
 type QuestTag = {
   /**
-   * The quest's key as the tag writes it, which names the quest wherever the game has none by that key.
+   * The key of the quest the tag names, exactly as written, which the plugin looks the quest up by.
    */
-  readonly written: string;
+  readonly key: string;
 
   /**
-   * The key the plugin looks the quest up by: the key as written, or null when the plugin reads what is written as a
-   * number, or as true or false, which no quest's key ever is, so that the tag names no quest the game has.
+   * The key of the objective the tag waits on, exactly as written, or an empty string when it waits on the quest
+   * itself.
    */
-  readonly key: string | null;
-
-  /**
-   * The objective the tag waits on, by id, or null when it waits on the quest itself. Only the three-part shape can
-   * write a negative id, which the plugin reads as waiting on the quest itself too.
-   */
-  readonly objectiveId: number | null;
+  readonly objectiveKey: string;
 
   /**
    * The state the tag waits for: active, unless the tag names another.
@@ -35,28 +29,63 @@ type QuestTag = {
 };
 
 /**
- * J-OMNI-Quests' page tags (J.OMNI.EXT.QUEST.RegExp's EventQuest, EventQuestObjective and EventQuestObjectiveForState),
- * each exactly as the plugin declares it, in the order Game_Event.toQuestConditional tests them: a quest, an objective of
- * one, and an objective of one in a named state. Case never matters, one space may follow the colon and each comma, and
- * a key holds only letters, digits, underscores, dots and hyphens.
+ * One shape a page tag can take: its pattern, exactly as J-OMNI-Quests declares it in J.OMNI.EXT.QUEST.RegExp, and how
+ * Game_Event.toQuestConditional builds a condition from what it captures.
+ */
+type PageQuestShape = {
+  readonly pattern: RegExp;
+  readonly read: (captures: RegExpExecArray) => QuestTag;
+};
+
+/**
+ * Reads the state a tag names as the plugin's OmniQuest.FromStringToStateId does, in any case.
+ * @param {string} written The state as the tag writes it, one of the five in any case, as the patterns admit.
+ * @returns {QuestState} The state.
+ */
+const stateOf = (written: string): QuestState =>
+{
+  return written.toLowerCase() as QuestState;
+};
+
+/**
+ * J-OMNI-Quests' page tags, in the order Game_Event.toQuestConditional tries them: an objective in a named state
+ * (EventQuestObjectiveForState), the quest in a named state (EventQuestState), an objective being active
+ * (EventQuestObjective), and the quest being active (EventQuest). The order decides what a two-part tag means: a quest
+ * state is tried before an objective, so {@code [main-004, completed]} waits on the quest, which is why no objective's
+ * key may be a state word. Case never matters, one space may follow the colon and each comma, and a key holds only
+ * letters, digits, underscores, dots and hyphens.
  *
  * <pre>
  * Structure:
+ *  <pageQuestCondition:[QUEST_KEY, OBJECTIVE_KEY, STATE]>
+ *  <pageQuestCondition:[QUEST_KEY, STATE]>
+ *  <pageQuestCondition:[QUEST_KEY, OBJECTIVE_KEY]>
  *  <pageQuestCondition:[QUEST_KEY]>
- *  <pageQuestCondition:[QUEST_KEY, OBJECTIVE_ID]>
- *  <pageQuestCondition:[QUEST_KEY, OBJECTIVE_ID, STATE]>
  *
  * Example:
- *  <pageQuestCondition:[herbalist_delivery, 2, completed]>
+ *  <pageQuestCondition:[herbalist_delivery, ask-millie, completed]>
  *
  * Translation:
- *  The page shows only while objective 2 of the quest "herbalist_delivery" is completed.
+ *  The page shows only while the objective "ask-millie" of the quest "herbalist_delivery" is completed.
  * </pre>
  */
-const PAGE_QUEST_TAGS: readonly RegExp[] = [
-  /<pageQuestCondition:[ ]?(\[[\w.-]+])>/i,
-  /<pageQuestCondition:[ ]?(\[([\w.-]+),[ ]?\d+])>/i,
-  /<pageQuestCondition:[ ]?(\[([\w.-]+),[ ]?(-?\d+),[ ]?(inactive|active|completed|failed|missed)])>/i,
+const PAGE_QUEST_SHAPES: readonly PageQuestShape[] = [
+  {
+    pattern: /<pageQuestCondition: ?\[([\w.-]+), ?([\w.-]+), ?(inactive|active|completed|failed|missed)]>/i,
+    read: ([ , key, objectiveKey, state ]) => ({ key, objectiveKey, state: stateOf(state) }),
+  },
+  {
+    pattern: /<pageQuestCondition: ?\[([\w.-]+), ?(inactive|active|completed|failed|missed)]>/i,
+    read: ([ , key, state ]) => ({ key, objectiveKey: '', state: stateOf(state) }),
+  },
+  {
+    pattern: /<pageQuestCondition: ?\[([\w.-]+), ?([\w.-]+)]>/i,
+    read: ([ , key, objectiveKey ]) => ({ key, objectiveKey, state: 'active' }),
+  },
+  {
+    pattern: /<pageQuestCondition: ?\[([\w.-]+)]>/i,
+    read: ([ , key ]) => ({ key, objectiveKey: '', state: 'active' }),
+  },
 ];
 
 /**
@@ -71,61 +100,24 @@ const PARSABLE_COMMENT = /^<[[\]\w :"',.!?+\-*/\\#~%=();]+>$/i;
 const COMMENT_CODES: readonly number[] = [ 108, 408 ];
 
 /**
- * How J-Base's JsonMapper#parseArrayFromString splits a bracketed list: at each comma, with or without one space after it.
- */
-const LIST_SEPARATOR = /, |,/;
-
-/**
- * Reads the key a tag's quest is looked up by, as JsonMapper#parseString reads any token: true or false, in any case,
- * become yes and no, and anything parseFloat reads a number from at its start becomes that number. Only what is left
- * stays the text written, and only text can be a quest's key, so the others name no quest. A key admits no quotes, so
- * the quotes the mapper first peels off never arise.
- * @param {string} token The key as written.
- * @returns {string | null} The key, or null when the plugin reads it as anything but text.
- */
-const lookupKeyOf = (token: string): string | null =>
-{
-  const lower = token.toLowerCase();
-  if (lower === 'true' || lower === 'false')
-  {
-    return null;
-  }
-
-  return Number.isNaN(Number.parseFloat(token))
-    ? token
-    : null;
-};
-
-/**
  * Reads the quest condition one comment line carries, as Game_Event.toQuestConditional reads it: the first of the page
- * tags the line holds owns it, and its bracketed list is split and read the way JsonMapper#parseObject reads it, its
- * length deciding what the tag waits on: the quest being active, an objective being active, or an objective being in
- * the named state.
+ * tag's shapes the line matches owns it, and the condition is built straight from what that shape captures.
  * @param {string} text The line.
  * @returns {QuestTag | null} The condition, or null when the line carries no page tag.
  */
 const readQuestTag = (text: string): QuestTag | null =>
 {
-  const match = PAGE_QUEST_TAGS.map(tag => tag.exec(text)).find(found => found !== null);
-  if (match === undefined)
+  // the shapes are tried in the plugin's order, so the first to match decides what the tag means.
+  for (const shape of PAGE_QUEST_SHAPES)
   {
-    return null;
+    const captures = shape.pattern.exec(text);
+    if (captures !== null)
+    {
+      return shape.read(captures);
+    }
   }
 
-  // the first capture is the whole bracketed list, as the plugin hands it to the mapper.
-  const [ , list ] = match as RegExpExecArray;
-  const [ written, objective, state ] = list.slice(1, -1).split(LIST_SEPARATOR);
-  const key = lookupKeyOf(written);
-  if (objective === undefined)
-  {
-    return { written, key, objectiveId: null, state: 'active' };
-  }
-
-  // the patterns admit only digits for the objective, and a minus only where a state follows.
-  const objectiveId = Number.parseFloat(objective);
-  return state === undefined
-    ? { written, key, objectiveId, state: 'active' }
-    : { written, key, objectiveId, state: state.toLowerCase() as QuestState };
+  return null;
 };
 
 /**
@@ -151,5 +143,5 @@ const readQuestTags = (page: RmmzEventPage): QuestTag[] =>
   });
 };
 
-export { PAGE_QUEST_TAGS, readQuestTag, readQuestTags };
+export { readQuestTag, readQuestTags };
 export type { QuestState, QuestTag };

@@ -603,9 +603,9 @@ describe('SwitchesVariablesView', () =>
         {
           name: 'Drills',
           key: 'cecil-001',
-          objectives: [ { id: 0, description: 'The town\'s only guard wants lessons.' }, { id: 1, description: 'It goes badly. Then less badly.' } ],
+          objectives: [ { key: 'lessons', description: 'The town\'s only guard wants lessons.' }, { key: 'goes-badly', description: 'It goes badly. Then less badly.' } ],
         },
-        { name: 'The Patrol Route', key: 'cecil-002', objectives: [ { id: 0, description: 'The full circuit of Raevula, after dark.' } ] },
+        { name: 'The Patrol Route', key: 'cecil-002', objectives: [ { key: 'circuit', description: 'The full circuit of Raevula, after dark.' } ] },
       ],
       tags: [],
       categories: [],
@@ -656,8 +656,8 @@ describe('SwitchesVariablesView', () =>
       fireEvent.click(screen.getByRole('button', { name: 'Drills' }));
       fireEvent.click(screen.getByLabelText('Show switch 3 on'));
 
-      // Act: objective 1 under way, then the quest completed of its own.
-      fireEvent.change(screen.getByLabelText('Show objective 1 of quest cecil-001 as'), { target: { value: 'active' } });
+      // Act: the goes-badly under way, then the quest completed of its own.
+      fireEvent.change(screen.getByLabelText('Show objective goes-badly of quest cecil-001 as'), { target: { value: 'active' } });
       const underWay = [ preview.preview().value('quest.states', 'cecil-001'), shownIn('Show quest cecil-001 as') ];
       fireEvent.change(screen.getByLabelText('Show quest cecil-001 as'), { target: { value: 'completed' } });
 
@@ -670,8 +670,8 @@ describe('SwitchesVariablesView', () =>
         vi.mocked(store.save).mock.calls.length,
       ])
         .toStrictEqual([
-          [ { objectives: { 1: 'active' } }, 'Active (from objectives)' ],
-          { state: 'completed', objectives: { 1: 'active' } },
+          [ { objectives: { 'goes-badly': 'active' } }, 'Active (from objectives)' ],
+          { state: 'completed', objectives: { 'goes-badly': 'active' } },
           'Maps show: 1 switch on, 1 quest set',
           true,
           0,
@@ -685,14 +685,14 @@ describe('SwitchesVariablesView', () =>
       switchOn(modules);
       const { preview } = renderView({ modules });
       fireEvent.click(screen.getByRole('button', { name: 'The Patrol Route' }));
-      fireEvent.change(screen.getByLabelText('Show objective 0 of quest cecil-002 as'), { target: { value: 'active' } });
+      fireEvent.change(screen.getByLabelText('Show objective circuit of quest cecil-002 as'), { target: { value: 'active' } });
       const set = preview.preview().count('quest.states');
 
       // Act.
       fireEvent.click(screen.getByRole('button', { name: 'Back to a fresh save' }));
 
       // Assert.
-      expect([ set, preview.preview().isFresh, (screen.getByLabelText('Show objective 0 of quest cecil-002 as') as HTMLSelectElement).value, screen.getByTestId('preview-words').textContent ])
+      expect([ set, preview.preview().isFresh, (screen.getByLabelText('Show objective circuit of quest cecil-002 as') as HTMLSelectElement).value, screen.getByTestId('preview-words').textContent ])
         .toStrictEqual([ 1, true, 'inactive', 'Maps show: Fresh save' ]);
     });
   });

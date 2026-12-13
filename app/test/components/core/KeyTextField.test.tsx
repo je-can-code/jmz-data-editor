@@ -131,6 +131,67 @@ describe('KeyTextField', () =>
       .not.toBeInTheDocument();
   });
 
+  it('shows a warning the list hands over in place of the helper line', () =>
+  {
+    // Arrange- a key the list itself finds fault with, no other entry sharing it.
+    const warning = 'Plain numbers can\'t be used as keys.';
+
+    // Act
+    render(
+      <KeyTextField
+        value="3"
+        onChange={vi.fn()}
+        takenKeys={new Set([ '4' ])}
+        helperText={'Letters, numbers and dashes.'}
+        warning={warning}
+      />
+    );
+
+    // Assert
+    expect([ screen.queryByText(warning) !== null, screen.queryByText('Letters, numbers and dashes.') !== null ])
+      .toStrictEqual([ true, false ]);
+  });
+
+  it('shows a repeated key\'s warning ahead of any warning the list hands over', () =>
+  {
+    // Arrange- a key both repeated and found fault with.
+    const warning = 'Plain numbers can\'t be used as keys.';
+
+    // Act
+    render(
+      <KeyTextField
+        value="3"
+        onChange={vi.fn()}
+        takenKeys={new Set([ '3' ])}
+        warning={warning}
+      />
+    );
+
+    // Assert
+    expect([ screen.queryByText('Another entry already uses this key.') !== null, screen.queryByText(warning) !== null ])
+      .toStrictEqual([ true, false ]);
+  });
+
+  it('shows the helper line while the list hands over an empty warning', () =>
+  {
+    // Arrange- an empty warning, which flags nothing.
+    const warning = '';
+
+    // Act
+    render(
+      <KeyTextField
+        value="ask-millie"
+        onChange={vi.fn()}
+        helperText={'Letters, numbers and dashes.'}
+        warning={warning}
+      />
+    );
+
+    // Assert
+    expect(screen.getByText('Letters, numbers and dashes.'))
+      .toBeInTheDocument();
+  });
+
   it('hands on what was typed after cleaning it, for a list that cleans its keys', () =>
   {
     // Arrange- a list whose keys keep only lowercase word characters.

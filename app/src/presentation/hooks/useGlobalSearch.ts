@@ -139,10 +139,7 @@ export const useGlobalSearch = () =>
         category: 'Quests'
       });
 
-      q.objectives.forEach((
-        obj,
-        index
-      ) =>
+      q.objectives.forEach((obj) =>
       {
         let targetName = '';
 
@@ -162,8 +159,8 @@ export const useGlobalSearch = () =>
         {
           results.push({
             id: q.key,
-            // format: "Target Name - Quest 'Quest Name' - Objective: Index"
-            name: `${targetName} - Quest '${q.name}' - Objective: ${index}`,
+            // format: "Target Name - Quest 'Quest Name' - Objective: key", by the key events name it by.
+            name: `${targetName} - Quest '${q.name}' - Objective: ${obj.key}`,
             type: 'questKey',
             path: '/quests',
             category: 'Quests (Objectives)',

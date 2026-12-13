@@ -354,9 +354,9 @@ describe('MapEditorServices', () =>
 
   it('judges quest-gated pages again when the quest config changes on disk, telling the page rule\'s listeners', async () =>
   {
-    // Arrange: a project enabling J-OMNI-Quests whose delivery has objectives 0 to 2, and a page waiting for objective 2
-    // to be inactive, which on a fresh save it is.
-    let objectives = [ { id: 0 }, { id: 1 }, { id: 2 } ];
+    // Arrange: a project enabling J-OMNI-Quests whose delivery picks, carries and hands over, and a page waiting for the
+    // handing over to be inactive, which on a fresh save it is.
+    let objectives = [ { key: 'pick' }, { key: 'carry' }, { key: 'hand-over' } ];
     const { fetch } = stubFetch(request =>
     {
       if (request.url.endsWith('/api/plugin-metadata'))
@@ -370,7 +370,7 @@ describe('MapEditorServices', () =>
     });
     const { environment, sources } = buildEnvironment(new MemoryChannelNetwork(), 'window-a');
     const services = createMapEditorServices({ ...environment, fetch });
-    const waiting = { ...createMapEvent(4, 0, 0).pages[0], list: [ { code: 108, indent: 0, parameters: [ '<pageQuestCondition:[herbalist_delivery, 2, inactive]>' ] } ] };
+    const waiting = { ...createMapEvent(4, 0, 0).pages[0], list: [ { code: 108, indent: 0, parameters: [ '<pageQuestCondition:[herbalist_delivery, hand-over, inactive]>' ] } ] };
     const judge = () => services.pages.rule().conditions.flatMap(condition =>
     {
       const test = condition.read(waiting);
@@ -389,8 +389,8 @@ describe('MapEditorServices', () =>
       told += 1;
     });
 
-    // Act: objective 2 is taken out of the delivery, and the file's change announced.
-    objectives = [ { id: 0 }, { id: 1 } ];
+    // Act: the handing over is taken out of the delivery, and the file's change announced.
+    objectives = [ { key: 'pick' }, { key: 'carry' } ];
     sources[0].emitChange({ path: 'data/config.quest.json', kind: 'write', client: '' });
     await vi.waitFor(() =>
     {
@@ -401,8 +401,8 @@ describe('MapEditorServices', () =>
     // Assert: shown before, held back after, and saying why.
     expect([ before, judge() ])
       .toStrictEqual([
-        [ true, 'while objective 2 of "Herbalist Delivery" is inactive' ],
-        [ false, 'while objective 2 of "Herbalist Delivery" is inactive (no such objective)' ],
+        [ true, 'while objective hand-over of "Herbalist Delivery" is inactive' ],
+        [ false, 'while objective hand-over of "Herbalist Delivery" is inactive (no such objective)' ],
       ]);
     stop();
     services.stop();

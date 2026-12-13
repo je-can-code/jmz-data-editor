@@ -1,3 +1,4 @@
+import { isObjectiveKey } from '../../../services/quests/ObjectiveKeys.ts';
 import { isJsonObject, type JsonObject, type JsonValue } from '../../core/model/json.ts';
 import { previewKey, type GamePreview, type PreviewKey } from '../../core/preview/GamePreview.ts';
 import type { TrackedObjective, TrackedQuest } from './questLog.ts';
@@ -21,11 +22,11 @@ const NEW_GAME_STATE: QuestState = 'inactive';
 
 /**
  * What the preview sets of one quest: a state of the quest's own, which holds whatever its objectives say, or null to
- * leave the quest where its objectives put it; and each objective set, by id, none of them left as a new game has it.
+ * leave the quest where its objectives put it; and each objective set, by key, none of them left as a new game has it.
  */
 type QuestSetting = {
   readonly state: QuestState | null;
-  readonly objectives: ReadonlyMap<number, QuestState>;
+  readonly objectives: ReadonlyMap<string, QuestState>;
 };
 
 /**
@@ -44,19 +45,10 @@ const isQuestState = (value: unknown): value is QuestState =>
 };
 
 /**
- * Reports whether a key names an objective by an id the config can give one: a whole number from 0.
- * @param {string} key The key.
- * @returns {boolean} True for such an id.
- */
-const isObjectiveId = (key: string): boolean =>
-{
-  return /^\d+$/u.test(key);
-};
-
-/**
  * Reads what the preview sets of one quest, keeping whatever of it is a state the plugin has, so a record left by an older
- * or broken session never stops the editor: anything else, an objective named by no id, and an objective set to the
- * state a new game starts it in all read as nothing set.
+ * or broken session never stops the editor: anything else, an objective named by no key the game could name one by, such
+ * as the numbers older sessions named objectives by, and an objective set to the state a new game starts it in all read
+ * as nothing set.
  * @param {JsonValue | undefined} value The quest's value in the preview, or undefined while it sets nothing of the quest.
  * @returns {QuestSetting} What it sets.
  */
@@ -69,10 +61,10 @@ const readQuestSetting = (value: JsonValue | undefined): QuestSetting =>
 
   const { state, objectives } = value;
   const kept = isJsonObject(objectives)
-    ? Object.entries(objectives).flatMap(([ id, objectiveState ]) =>
+    ? Object.entries(objectives).flatMap(([ key, objectiveState ]) =>
     {
-      const keep = isObjectiveId(id) && isQuestState(objectiveState) && objectiveState !== NEW_GAME_STATE;
-      return keep ? [ [ Number(id), objectiveState ] as const ] : [];
+      const keep = isObjectiveKey(key) && isQuestState(objectiveState) && objectiveState !== NEW_GAME_STATE;
+      return keep ? [ [ key, objectiveState ] as const ] : [];
     })
     : [];
   return { state: isQuestState(state) ? state : null, objectives: new Map(kept) };
@@ -80,14 +72,15 @@ const readQuestSetting = (value: JsonValue | undefined): QuestSetting =>
 
 /**
  * Writes what the preview sets of one quest as the value it keeps, the quest's own state first and then its objectives in
- * order of their ids, such as {@code { state: 'completed', objectives: { 1: 'active' } }}.
+ * order of their keys, such as {@code { state: 'completed', objectives: { 'ask-millie': 'active' } }}, so the same
+ * setting is always written alike, whatever order the author set it in.
  * @param {QuestSetting} setting What it sets.
  * @returns {JsonValue | undefined} The value, or undefined once it sets nothing, which leaves the quest as a new game has
  * it.
  */
 const writeQuestSetting = (setting: QuestSetting): JsonValue | undefined =>
 {
-  const objectives = [ ...setting.objectives ].sort(([ left ], [ right ]) => left - right);
+  const objectives = [ ...setting.objectives ].sort(([ left ], [ right ]) => left.localeCompare(right));
   if (setting.state === null && objectives.length === 0)
   {
     return undefined;
@@ -102,7 +95,7 @@ const writeQuestSetting = (setting: QuestSetting): JsonValue | undefined =>
 
   if (objectives.length > 0)
   {
-    value['objectives'] = Object.fromEntries(objectives.map(([ id, state ]) => [ String(id), state ]));
+    value['objectives'] = Object.fromEntries(objectives);
   }
 
   return value;
@@ -181,7 +174,7 @@ const objectivesAt = (quest: TrackedQuest, setting: QuestSetting): TrackedObject
 {
   return quest.objectives.map(objective =>
   {
-    const state = setting.objectives.get(objective.id);
+    const state = setting.objectives.get(objective.key);
     return state === undefined ? objective : { ...objective, state };
   });
 };
@@ -195,8 +188,8 @@ const objectivesAt = (quest: TrackedQuest, setting: QuestSetting): TrackedObject
  */
 const followedStateOf = (quest: TrackedQuest, setting: QuestSetting): QuestState =>
 {
-  // objectives set for ids the quest no longer has change nothing.
-  const touched = quest.objectives.some(objective => setting.objectives.has(objective.id));
+  // objectives set for keys the quest no longer has change nothing.
+  const touched = quest.objectives.some(objective => setting.objectives.has(objective.key));
   return touched
     ? stateOfObjectives(objectivesAt(quest, setting).map(objective => objective.state))
     : quest.state;

@@ -13,10 +13,11 @@ import type { QuestState, QuestTag } from '../../../../src/mapEditor/modules/que
 /*
  * A quest tag is judged exactly as J-OMNI-Quests judges it against the quests the game tracks: a tag naming an objective
  * holds while that objective is in the state it waits for, and never for an objective the quest lacks, even one another
- * quest has; a tag naming none, or a negative one, holds while the quest itself is in that state. Quests are found by
- * their key exactly, so a key differing by a letter or a suffix names another quest, and a quest the game does not track
- * (the plugin stops the game with an error when it asks after one) holds nothing, as does a key the plugin reads as a
- * number. A page's tags hold only while every one of them does.
+ * quest has, or one only a key's start matches; a tag naming none holds while the quest itself is in that state.
+ * Quests and objectives are both found by their key exactly, so a key differing by a letter, a suffix or its case names
+ * something else, and a quest the game does not track (the plugin stops the game with an error when it asks after one)
+ * holds nothing. A tag still naming an objective by the old numbering names an objective no quest has, so it never
+ * holds. A page's tags hold only while every one of them does.
  *
  * Every tag is judged at the window's preview: a quest the preview sets is judged as it sets it, its objectives in the
  * states set and the quest in a state of its own or where its objectives put it, and a quest it leaves alone as the log
@@ -26,7 +27,8 @@ import type { QuestState, QuestTag } from '../../../../src/mapEditor/modules/que
 
 /**
  * The quests a game in progress tracks: a delivery under way, its objectives in each of the five states; and a sequel
- * whose key differs only by a suffix, completed, with an objective 7 the first quest lacks.
+ * whose key differs only by a suffix, completed, sharing the delivery's first objective's key and holding a rest the
+ * delivery lacks.
  */
 const LOG: QuestLog = new Map<string, TrackedQuest>([
   [ 'herbalist_delivery', {
@@ -34,37 +36,45 @@ const LOG: QuestLog = new Map<string, TrackedQuest>([
     name: 'Herbalist Delivery',
     state: 'active',
     objectives: [
-      { id: 0, state: 'completed', description: 'Pick the herbs.' },
-      { id: 1, state: 'active', description: 'Carry them to town.' },
-      { id: 2, state: 'inactive', description: 'Hand them over.' },
-      { id: 3, state: 'failed', description: 'Keep them fresh.' },
-      { id: 4, state: 'missed', description: 'Find the rare one.' },
+      { key: 'pick-herbs', state: 'completed', description: 'Pick the herbs.' },
+      { key: 'carry', state: 'active', description: 'Carry them to town.' },
+      { key: 'hand-over', state: 'inactive', description: 'Hand them over.' },
+      { key: 'keep-fresh', state: 'failed', description: 'Keep them fresh.' },
+      { key: 'find-rare', state: 'missed', description: 'Find the rare one.' },
     ],
   } ],
   [ 'herbalist_delivery_2', {
     key: 'herbalist_delivery_2',
     name: 'Herbalist Delivery II',
     state: 'completed',
-    objectives: [ { id: 0, state: 'completed', description: 'Pick more herbs.' }, { id: 7, state: 'active', description: 'Rest.' } ],
+    objectives: [
+      { key: 'pick-herbs', state: 'completed', description: 'Pick more herbs.' },
+      { key: 'rest', state: 'active', description: 'Rest.' },
+    ],
   } ],
 ]);
 
 /**
  * Builds a tag as the reader reads one.
- * @param {string | null} key The key the quest is looked up by, written as it is unless null.
- * @param {number | null} objectiveId The objective, or null for the quest itself.
+ * @param {string} key The quest's key, as written.
+ * @param {string} objectiveKey The objective's key, or an empty string for the quest itself.
  * @param {QuestState} state The state waited for.
  * @returns {QuestTag} The tag.
  */
-const tag = (key: string | null, objectiveId: number | null = null, state: QuestState = 'active'): QuestTag =>
+const tag = (key: string, objectiveKey: string = '', state: QuestState = 'active'): QuestTag =>
 {
-  return { written: key ?? '2nd-errand', key, objectiveId, state };
+  return { key, objectiveKey, state };
 };
 
 /**
  * Every state, in the plugin's order.
  */
 const STATES: readonly QuestState[] = [ 'inactive', 'active', 'completed', 'failed', 'missed' ];
+
+/**
+ * The delivery's objectives, in the order the log lists them: completed, active, inactive, failed and missed.
+ */
+const DELIVERY_STEPS: readonly string[] = [ 'pick-herbs', 'carry', 'hand-over', 'keep-fresh', 'find-rare' ];
 
 /**
  * The same two quests as a new game tracks them: every quest and objective inactive.
@@ -78,10 +88,10 @@ describe('questConditions', () =>
 {
   describe('waitsOnObjective', () =>
   {
-    it('waits on an objective for an id of 0 or more, and on the quest itself for none or a negative one', () =>
+    it('waits on an objective whenever the tag names one, and on the quest itself when it names none', () =>
     {
       // Arrange.
-      const tags = [ tag('herbalist_delivery', 0), tag('herbalist_delivery', 3), tag('herbalist_delivery'), tag('herbalist_delivery', -1, 'inactive') ];
+      const tags = [ tag('herbalist_delivery', 'pick-herbs'), tag('herbalist_delivery', 'keep-fresh', 'failed'), tag('herbalist_delivery'), tag('herbalist_delivery', '', 'inactive') ];
 
       // Act.
       const waits = tags.map(waitsOnObjective);
@@ -107,10 +117,10 @@ describe('questConditions', () =>
         .toStrictEqual([ 'Herbalist Delivery', 'Herbalist Delivery II' ]);
     });
 
-    it('finds nothing for a key the game tracks no quest by, or one read as a number', () =>
+    it('finds nothing for a key the game tracks no quest by, however close', () =>
     {
-      // Arrange: a key shorter by its last word, one longer by a suffix, and a key read as a number.
-      const tags = [ tag('herbalist'), tag('herbalist_delivery_3'), tag(null) ];
+      // Arrange: a key shorter by its last word, one longer by a suffix, and the right key in capitals.
+      const tags = [ tag('herbalist'), tag('herbalist_delivery_3'), tag('HERBALIST_DELIVERY') ];
 
       // Act.
       const quests = tags.map(each => questOf(each, LOG));
@@ -123,17 +133,18 @@ describe('questConditions', () =>
 
   describe('objectiveOf', () =>
   {
-    it('finds the objective by its id on the tag\'s own quest, and nothing for one only another quest has', () =>
+    it('finds the objective by its key on the tag\'s own quest, and nothing for one only another quest has or only a key\'s start matches', () =>
     {
       // Arrange.
       const delivery = LOG.get('herbalist_delivery') as TrackedQuest;
+      const tags = [ tag('herbalist_delivery', 'hand-over'), tag('herbalist_delivery', 'rest'), tag('herbalist_delivery', 'hand') ];
 
       // Act.
-      const found = [ objectiveOf(tag('herbalist_delivery', 2), delivery), objectiveOf(tag('herbalist_delivery', 7), delivery) ];
+      const found = tags.map(each => objectiveOf(each, delivery));
 
       // Assert.
       expect(found)
-        .toStrictEqual([ { id: 2, state: 'inactive', description: 'Hand them over.' }, null ]);
+        .toStrictEqual([ { key: 'hand-over', state: 'inactive', description: 'Hand them over.' }, null, null ]);
     });
   });
 
@@ -154,14 +165,14 @@ describe('questConditions', () =>
 
     it('holds an objective\'s tag only while the objective is in the state waited for, for each of the five states', () =>
     {
-      // Arrange: each objective of the delivery, 0 completed, 1 active, 2 inactive, 3 failed and 4 missed, asked about
-      // each state in turn.
-      const asked = [ 0, 1, 2, 3, 4 ].map(objectiveId => STATES.map(state => tag('herbalist_delivery', objectiveId, state)));
+      // Arrange: each objective of the delivery, completed, active, inactive, failed and missed, asked about each state
+      // in turn.
+      const asked = DELIVERY_STEPS.map(objectiveKey => STATES.map(state => tag('herbalist_delivery', objectiveKey, state)));
 
       // Act.
       const held = asked.map(row => row.map(each => questTagHolds(each, LOG)));
 
-      // Assert: inactive, active, completed, failed, missed across; objectives 0 to 4 down.
+      // Assert: inactive, active, completed, failed, missed across; the delivery's objectives in order down.
       expect(held)
         .toStrictEqual([
           [ false, false, true, false, false ],
@@ -172,23 +183,24 @@ describe('questConditions', () =>
         ]);
     });
 
-    it('never holds an objective the quest lacks, in any state, even while the sequel has it active', () =>
+    it('never holds an objective the quest lacks, in any state, nor one named by the old numbering', () =>
     {
-      // Arrange: objective 7, which only the sequel has, asked of the delivery in every state.
-      const tags = STATES.map(state => tag('herbalist_delivery', 7, state));
+      // Arrange: the rest, which only the sequel has, asked of the delivery in every state; and an objective named the
+      // old way, waiting for the state the delivery itself is in, so only reading it as an objective keeps it false.
+      const tags = [ ...STATES.map(state => tag('herbalist_delivery', 'rest', state)), tag('herbalist_delivery', '-1', 'active') ];
 
       // Act.
       const held = tags.map(each => questTagHolds(each, LOG));
 
       // Assert.
       expect(held)
-        .toStrictEqual([ false, false, false, false, false ]);
+        .toStrictEqual([ false, false, false, false, false, false ]);
     });
 
-    it('judges the quest itself for a negative objective', () =>
+    it('judges the quest itself for a tag naming no objective', () =>
     {
       // Arrange: the sequel completed and the delivery under way, each asked whether it is completed.
-      const tags = [ tag('herbalist_delivery_2', -1, 'completed'), tag('herbalist_delivery', -1, 'completed'), tag('herbalist_delivery', -1, 'active') ];
+      const tags = [ tag('herbalist_delivery_2', '', 'completed'), tag('herbalist_delivery', '', 'completed'), tag('herbalist_delivery', '', 'active') ];
 
       // Act.
       const held = tags.map(each => questTagHolds(each, LOG));
@@ -198,24 +210,24 @@ describe('questConditions', () =>
         .toStrictEqual([ true, false, true ]);
     });
 
-    it('never holds for a quest the game does not track, whatever it waits for, nor for a key read as a number', () =>
+    it('never holds for a quest the game does not track, whatever it waits for', () =>
     {
-      // Arrange: an untracked quest, alone and with an objective in a state; and a key read as a number.
-      const tags = [ tag('herbalist'), tag('herbalist_delivery_3', 2, 'inactive'), tag(null, 1) ];
+      // Arrange: an untracked quest, alone and with an objective in a state.
+      const tags = [ tag('herbalist'), tag('herbalist_delivery_3', 'hand-over', 'inactive') ];
 
       // Act.
       const held = tags.map(each => questTagHolds(each, LOG));
 
       // Assert.
       expect(held)
-        .toStrictEqual([ false, false, false ]);
+        .toStrictEqual([ false, false ]);
     });
 
     it('holds an objective\'s tag at the state the preview sets it, every other objective as a new game has it', () =>
     {
-      // Arrange: objective 1 of the delivery under way.
-      const preview = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { 1: 'active' } });
-      const tags = [ tag('herbalist_delivery', 1), tag('herbalist_delivery', 1, 'inactive'), tag('herbalist_delivery', 2, 'inactive'), tag('herbalist_delivery', 0) ];
+      // Arrange: the delivery's carrying under way.
+      const preview = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { carry: 'active' } });
+      const tags = [ tag('herbalist_delivery', 'carry'), tag('herbalist_delivery', 'carry', 'inactive'), tag('herbalist_delivery', 'hand-over', 'inactive'), tag('herbalist_delivery', 'pick-herbs') ];
 
       // Act.
       const held = tags.map(each => [ questTagHolds(each, NEW_GAME, preview), questTagHolds(each, NEW_GAME) ]);
@@ -227,10 +239,10 @@ describe('questConditions', () =>
 
     it('holds a tag on the quest itself where its objectives put it, and at a state of its own once the preview gives one', () =>
     {
-      // Arrange: objective 1 under way; then the same with the quest completed of its own.
-      const underWay = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { 1: 'active' } });
-      const completed = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { state: 'completed', objectives: { 1: 'active' } });
-      const tags = [ tag('herbalist_delivery'), tag('herbalist_delivery', -1, 'inactive'), tag('herbalist_delivery', -1, 'completed') ];
+      // Arrange: the carrying under way; then the same with the quest completed of its own.
+      const underWay = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { objectives: { carry: 'active' } });
+      const completed = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { state: 'completed', objectives: { carry: 'active' } });
+      const tags = [ tag('herbalist_delivery'), tag('herbalist_delivery', '', 'inactive'), tag('herbalist_delivery', '', 'completed') ];
 
       // Act.
       const held = [ underWay, completed ].map(preview => tags.map(each => questTagHolds(each, NEW_GAME, preview)));
@@ -242,10 +254,10 @@ describe('questConditions', () =>
 
     it('wakes nothing on a quest whose key differs by a suffix, nor on a quest the game does not track', () =>
     {
-      // Arrange: objective 0 of the sequel under way, which the delivery has too; and an untracked quest set active.
-      const preview = GamePreview.FRESH.with('quest.states', 'herbalist_delivery_2', { objectives: { 0: 'active' } })
+      // Arrange: the sequel's picking under way, a key the delivery has too; and an untracked quest set active.
+      const preview = GamePreview.FRESH.with('quest.states', 'herbalist_delivery_2', { objectives: { 'pick-herbs': 'active' } })
         .with('quest.states', 'herbalist', { state: 'active' });
-      const tags = [ tag('herbalist_delivery', 0), tag('herbalist_delivery'), tag('herbalist_delivery_2', 0), tag('herbalist') ];
+      const tags = [ tag('herbalist_delivery', 'pick-herbs'), tag('herbalist_delivery'), tag('herbalist_delivery_2', 'pick-herbs'), tag('herbalist') ];
 
       // Act.
       const held = tags.map(each => questTagHolds(each, NEW_GAME, preview));
@@ -262,8 +274,8 @@ describe('questConditions', () =>
     {
       // Arrange: a sequel completed and its quest under way, which hold; then the same with a third that does not.
       const pages = [
-        [ tag('herbalist_delivery_2', -1, 'completed'), tag('herbalist_delivery', 1) ],
-        [ tag('herbalist_delivery_2', -1, 'completed'), tag('herbalist_delivery', 1), tag('herbalist_delivery', 2, 'completed') ],
+        [ tag('herbalist_delivery_2', '', 'completed'), tag('herbalist_delivery', 'carry') ],
+        [ tag('herbalist_delivery_2', '', 'completed'), tag('herbalist_delivery', 'carry'), tag('herbalist_delivery', 'hand-over', 'completed') ],
       ];
 
       // Act.
@@ -277,7 +289,7 @@ describe('questConditions', () =>
     it('holds a page at the preview while every one of its tags holds there, each quest as the preview sets it', () =>
     {
       // Arrange: a sequel's offer, waiting for the sequel to be inactive and the delivery completed, as quest-givers do.
-      const offer = [ tag('herbalist_delivery_2', -1, 'inactive'), tag('herbalist_delivery', -1, 'completed') ];
+      const offer = [ tag('herbalist_delivery_2', '', 'inactive'), tag('herbalist_delivery', '', 'completed') ];
       const done = GamePreview.FRESH.with('quest.states', 'herbalist_delivery', { state: 'completed' });
 
       // Act.
