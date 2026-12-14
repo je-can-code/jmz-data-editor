@@ -281,7 +281,7 @@ describe('parsePluginHeader', () =>
       expect(header.commands.map(command => [ command.command, command.text, command.args.map(arg => [ arg.name, arg.type ]) ]))
         .toStrictEqual([
           [ 'unlock-quests', 'Unlock Quest(s)', [ [ 'keys', 'string[]' ] ] ],
-          [ 'progress-quest', 'Progress Quest', [ [ 'key', 'string' ] ] ],
+          [ 'progress-quest', 'Progress Quest', [ [ 'key', 'string' ], [ 'objectiveKey', 'string' ] ] ],
           [ 'finalize-quest', 'Finalize Quest', [ [ 'key', 'string' ], [ 'state', 'select' ] ] ],
           [ 'set-quest-tracking', 'Set Quest Tracking', [ [ 'key', 'string' ], [ 'trackingState', 'boolean' ] ] ],
         ]);

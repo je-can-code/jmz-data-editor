@@ -28,9 +28,10 @@ const STATE_WORDS: Readonly<Record<QuestState, string>> = {
 };
 
 /**
- * The id of a quest's own choice among its entry's; each objective's choice goes by the objective's id.
+ * The id of a quest's own choice among its entry's; each objective's choice goes by the objective's key. A key never
+ * holds brackets, so this can never be mistaken for one, and an objective keyed "quest" still sets the objective.
  */
-const QUEST_CHOICE = 'quest';
+const QUEST_CHOICE = '[quest]';
 
 /**
  * The value of the option leaving a quest where its objectives put it, rather than in a state of its own.
@@ -62,7 +63,7 @@ const questChoiceOf = (quest: TrackedQuest, setting: QuestSetting): PreviewChoic
 };
 
 /**
- * One objective's line: its id, its description as the player reads it, and the state it is shown in, which is the
+ * One objective's line: its key, its description as the player reads it, and the state it is shown in, which is the
  * state a new game starts it in until the author picks another.
  * @param {TrackedQuest} quest The quest.
  * @param {TrackedObjective} objective The objective.
@@ -71,13 +72,13 @@ const questChoiceOf = (quest: TrackedQuest, setting: QuestSetting): PreviewChoic
  */
 const objectiveRowOf = (quest: TrackedQuest, objective: TrackedObjective, setting: QuestSetting): PreviewRow =>
 {
-  const state = setting.objectives.get(objective.id);
+  const state = setting.objectives.get(objective.key);
   return {
-    label: String(objective.id),
+    label: objective.key,
     detail: shownText(objective.description),
     choice: {
-      id: String(objective.id),
-      label: `Show objective ${objective.id} of quest ${quest.key} as`,
+      id: objective.key,
+      label: `Show objective ${objective.key} of quest ${quest.key} as`,
       options: STATE_OPTIONS,
       value: state ?? objective.state,
       set: state !== undefined,
@@ -111,7 +112,7 @@ const questEntryOf = (quest: TrackedQuest, preview: GamePreview): PreviewEntry =
  * new game has it.
  * @param {GamePreview} preview The window's preview, as it stands.
  * @param {string} key The quest's key.
- * @param {string} choice The choice that changed: the quest's own, or an objective's id.
+ * @param {string} choice The choice that changed: the quest's own, or an objective's key.
  * @param {string} option The value picked.
  * @returns {JsonValue | undefined} The quest's new value, or undefined once nothing of it is set.
  */
@@ -123,15 +124,15 @@ const chooseQuestState = (preview: GamePreview, key: string, choice: string, opt
     return writeQuestSetting({ ...setting, state: isQuestState(option) ? option : null });
   }
 
+  // any other choice is an objective's, named by its key.
   const objectives = new Map(setting.objectives);
-  const objectiveId = Number(choice);
   if (isQuestState(option) && option !== NEW_GAME_STATE)
   {
-    objectives.set(objectiveId, option);
+    objectives.set(choice, option);
   }
   else
   {
-    objectives.delete(objectiveId);
+    objectives.delete(choice);
   }
 
   return writeQuestSetting({ ...setting, objectives });

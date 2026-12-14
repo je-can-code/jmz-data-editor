@@ -30,6 +30,19 @@ class KeyNormalizers
   }
 
   /**
+   * Keeps letters, digits, underscores, dots and hyphens, lowercased: quest objectives, whose key the quest tags and
+   * commands read in exactly those characters.
+   * @param {string} typed What was typed.
+   * @returns {string} The cleaned key.
+   */
+  static wordDotOrHyphen(typed: string): string
+  {
+    return typed
+      .replace(/[^\w.-]/g, '')
+      .toLowerCase();
+  }
+
+  /**
    * Keeps letters alone, lowercased: food groups, whose tag takes letters only.
    * @param {string} typed What was typed.
    * @returns {string} The cleaned key.
@@ -60,6 +73,7 @@ const CLEAN_KEY_LISTS = {
   knowledge: { seed: 'newknowledge', normalize: KeyNormalizers.word },
   exchanges: { seed: 'newexchange', normalize: KeyNormalizers.wordOrHyphen },
   foodGroups: { seed: 'newgroup', normalize: KeyNormalizers.letters },
+  objectives: { seed: 'new-objective', normalize: KeyNormalizers.wordDotOrHyphen },
 } as const satisfies Record<string, CleanKeyList>;
 
 export { CLEAN_KEY_LISTS, KeyNormalizers };

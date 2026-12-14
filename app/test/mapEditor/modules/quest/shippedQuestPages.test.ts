@@ -88,7 +88,7 @@ const isQuestGiver = (event: RmmzMapEvent): boolean =>
   const offered = offer === undefined ? [] : readQuestTags(offer);
   return readQuestTags(first).length === 0
     && offered.length === 1
-    && offered[0].objectiveId === -1
+    && offered[0].objectiveKey === ''
     && offered[0].state === 'inactive';
 };
 
@@ -151,17 +151,17 @@ const questsMet = (page: RmmzEventPage, preview: GamePreview): GamePreview =>
   const settings = new Map<string, { state?: string; objectives: Record<string, string> }>();
   readQuestTags(page).forEach(tag =>
   {
-    const setting = settings.get(tag.written) ?? { objectives: {} };
+    const setting = settings.get(tag.key) ?? { objectives: {} };
     if (waitsOnObjective(tag))
     {
-      setting.objectives[String(tag.objectiveId)] = tag.state;
+      setting.objectives[tag.objectiveKey] = tag.state;
     }
     else
     {
       setting.state = tag.state;
     }
 
-    settings.set(tag.written, setting);
+    settings.set(tag.key, setting);
   });
   return [ ...settings ].reduce((each, [ key, setting ]) => each.with('quest.states', key, setting as JsonValue), preview);
 };

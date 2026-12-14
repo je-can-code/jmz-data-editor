@@ -5,17 +5,17 @@ import type { QuestTag } from './questTags.ts';
 
 /**
  * Reports whether a tag waits on one of its quest's objectives rather than on the quest itself, as
- * Game_Event.questConditionalMet decides it: an objective's id, unless it is negative, which waits on the quest.
+ * Game_Event.questConditionalMet decides it: by whether the tag names an objective's key.
  * @param {QuestTag} tag The tag.
  * @returns {boolean} True when it waits on an objective.
  */
 const waitsOnObjective = (tag: QuestTag): boolean =>
 {
-  return tag.objectiveId !== null && tag.objectiveId >= 0;
+  return tag.objectiveKey !== '';
 };
 
 /**
- * Finds the quest a tag names in a log, as QuestManager.quest looks it up: by its key, exactly.
+ * Finds the quest a tag names in a log, as QuestManager.quest looks it up: by its key, exactly as written.
  * @param {QuestTag} tag The tag.
  * @param {QuestLog} log The quests the game tracks.
  * @returns {TrackedQuest | null} The quest, or null when the game tracks none by that key, where the game stops with an
@@ -23,28 +23,27 @@ const waitsOnObjective = (tag: QuestTag): boolean =>
  */
 const questOf = (tag: QuestTag, log: QuestLog): TrackedQuest | null =>
 {
-  return tag.key === null
-    ? null
-    : log.get(tag.key) ?? null;
+  return log.get(tag.key) ?? null;
 };
 
 /**
- * Finds the objective a tag names on its quest, as TrackedOmniQuest#isObjectiveInState finds it: the first by that id.
+ * Finds the objective a tag names on its quest, as TrackedOmniQuest#objectiveByKey finds it: the one by that key.
  * @param {QuestTag} tag The tag, waiting on an objective.
  * @param {TrackedQuest} quest Its quest.
- * @returns {TrackedObjective | null} The objective, or null when the quest has none by that id.
+ * @returns {TrackedObjective | null} The objective, or null when the quest has none by that key, where the game stops
+ * with an error the moment it asks.
  */
 const objectiveOf = (tag: QuestTag, quest: TrackedQuest): TrackedObjective | null =>
 {
-  return quest.objectives.find(objective => objective.id === tag.objectiveId) ?? null;
+  return quest.objectives.find(objective => objective.key === tag.objectiveKey) ?? null;
 };
 
 /**
  * Judges one tag against the quests the game tracks, as Game_Event.questConditionalMet does, each quest as the preview
- * shows it: an objective it names holds while that objective is in the state the tag waits for, and an objective the
- * quest lacks never does; otherwise the quest itself must be in that state. A quest the game does not track stops the
- * game with an error when it asks, and the editor shows such a page as one that never holds, whatever the preview sets,
- * rather than stopping.
+ * shows it: an objective it names holds while that objective is in the state the tag waits for; otherwise the quest
+ * itself must be in that state. A quest the game does not track, or an objective its quest lacks, stops the game with
+ * an error when it asks, and the editor shows such a page as one that never holds, whatever the preview sets, rather
+ * than stopping.
  * @param {QuestTag} tag The tag.
  * @param {QuestLog} log The quests the game tracks, each in its state.
  * @param {GamePreview} preview What the author set to see further along the story; a fresh save's, which sets nothing,

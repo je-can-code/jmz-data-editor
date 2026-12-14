@@ -13,15 +13,16 @@ import {
 /*
  * J-OMNI-Quests' module lists in the Switches & Variables window every quest a new game tracks, in the config's order,
  * by the name the player sees (its escape codes left out), or by its key where the name shows nothing, its key beneath
- * either way, so a search finds it by name or key. Each quest opens onto its objectives, by id and description.
+ * either way, so a search finds it by name or key. Each quest opens onto its objectives, by key and description.
  *
  * Every objective offers the plugin's five states, standing at the one a new game starts it in until the author picks
  * another. The quest offers the same five as a state of its own, and first, standing until one is picked, where its
  * objectives put it, naming that state, so the author sees the quest move as its objectives do.
  *
  * Picking writes only that quest's value: its own state or back to its objectives, or one objective's state, an
- * objective put back in a new game's state being left alone; a quest left with nothing set is not kept at all. The kind
- * is counted in the chip as quests set.
+ * objective put back in a new game's state being left alone; a quest left with nothing set is not kept at all. The
+ * quest's own choice can never be mistaken for an objective's, whatever the objective is keyed. The kind is counted in
+ * the chip as quests set.
  */
 describe('questPreviewList', () =>
 {
@@ -34,11 +35,11 @@ describe('questPreviewList', () =>
         name: 'Drills',
         key: 'cecil-001',
         objectives: [
-          { id: 0, description: 'The town\'s only guard wants lessons.' },
-          { id: 1, description: 'It goes \\C[2]badly\\C[0]. Then less badly.' },
+          { key: 'lessons', description: 'The town\'s only guard wants lessons.' },
+          { key: 'goes-badly', description: 'It goes \\C[2]badly\\C[0]. Then less badly.' },
         ],
       },
-      { name: 'The Patrol Route', key: 'cecil-002', objectives: [ { id: 0, description: 'The full circuit of Raevula, after dark.' } ] },
+      { name: 'The Patrol Route', key: 'cecil-002', objectives: [ { key: 'circuit', description: 'The full circuit of Raevula, after dark.' } ] },
       { name: ' \\C[2]\\C[0] ', key: 'mittens-001', objectives: [] },
     ],
     tags: [],
@@ -79,7 +80,7 @@ describe('questPreviewList', () =>
 
   describe('questEntryOf', () =>
   {
-    it('offers a quest on a fresh save where its objectives put it, and each objective as a new game starts it', () =>
+    it('offers a quest on a fresh save where its objectives put it, and each objective by its key as a new game starts it', () =>
     {
       // Arrange: nothing set.
 
@@ -108,8 +109,8 @@ describe('questPreviewList', () =>
             set: false,
           },
           [
-            [ '0', 'The town\'s only guard wants lessons.', '0', 'Show objective 0 of quest cecil-001 as', 'inactive', false ],
-            [ '1', 'It goes badly. Then less badly.', '1', 'Show objective 1 of quest cecil-001 as', 'inactive', false ],
+            [ 'lessons', 'The town\'s only guard wants lessons.', 'lessons', 'Show objective lessons of quest cecil-001 as', 'inactive', false ],
+            [ 'goes-badly', 'It goes badly. Then less badly.', 'goes-badly', 'Show objective goes-badly of quest cecil-001 as', 'inactive', false ],
           ],
           [ 'Inactive', 'Active', 'Completed', 'Failed', 'Missed' ],
         ]);
@@ -117,8 +118,8 @@ describe('questPreviewList', () =>
 
     it('shows what the preview sets: each objective set, the quest\'s own state, and where its objectives now put it', () =>
     {
-      // Arrange: objective 1 under way, and the quest completed of its own.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'completed', objectives: { 1: 'active' } });
+      // Arrange: the goes-badly under way, and the quest completed of its own.
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'completed', objectives: { 'goes-badly': 'active' } });
 
       // Act.
       const entry = questEntryOf(DRILLS, preview);
@@ -133,8 +134,8 @@ describe('questPreviewList', () =>
   {
     it('sets the quest\'s own state, keeping its objectives and no other quest\'s', () =>
     {
-      // Arrange: objective 1 under way, and Cecil's second quest set beside it.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { 1: 'active' } })
+      // Arrange: the goes-badly under way, and Cecil's second quest set beside it.
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { 'goes-badly': 'active' } })
         .with('quest.states', 'cecil-002', { state: 'failed' });
 
       // Act.
@@ -142,56 +143,69 @@ describe('questPreviewList', () =>
 
       // Assert.
       expect(value)
-        .toStrictEqual({ state: 'completed', objectives: { 1: 'active' } });
+        .toStrictEqual({ state: 'completed', objectives: { 'goes-badly': 'active' } });
     });
 
     it('puts the quest back where its objectives put it', () =>
     {
       // Arrange.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'missed', objectives: { 0: 'completed' } });
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'missed', objectives: { lessons: 'completed' } });
 
       // Act.
       const value = chooseQuestState(preview, 'cecil-001', QUEST_CHOICE, BY_OBJECTIVES);
 
       // Assert.
       expect(value)
-        .toStrictEqual({ objectives: { 0: 'completed' } });
+        .toStrictEqual({ objectives: { lessons: 'completed' } });
     });
 
     it('sets one objective, keeping the others set and the quest\'s own state', () =>
     {
       // Arrange.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'active', objectives: { 0: 'completed' } });
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'active', objectives: { lessons: 'completed' } });
 
       // Act.
-      const value = chooseQuestState(preview, 'cecil-001', '1', 'failed');
+      const value = chooseQuestState(preview, 'cecil-001', 'goes-badly', 'failed');
 
       // Assert.
       expect(value)
-        .toStrictEqual({ state: 'active', objectives: { 0: 'completed', 1: 'failed' } });
+        .toStrictEqual({ state: 'active', objectives: { 'goes-badly': 'failed', lessons: 'completed' } });
+    });
+
+    it('sets an objective keyed quest as that objective, never as the quest\'s own state', () =>
+    {
+      // Arrange: a fresh save, so anything written comes from this choice alone.
+      const preview = GamePreview.FRESH;
+
+      // Act.
+      const value = chooseQuestState(preview, 'cecil-001', 'quest', 'failed');
+
+      // Assert.
+      expect(value)
+        .toStrictEqual({ objectives: { quest: 'failed' } });
     });
 
     it('leaves an objective put back as a new game starts it alone, and the quest too once nothing of it is set', () =>
     {
-      // Arrange: objectives 0 and 1 set.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { 0: 'completed', 1: 'active' } });
+      // Arrange: both objectives set.
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { lessons: 'completed', 'goes-badly': 'active' } });
 
-      // Act: objective 1 put back; then, from there, objective 0 too.
-      const first = chooseQuestState(preview, 'cecil-001', '1', 'inactive');
-      const both = chooseQuestState(preview.with('quest.states', 'cecil-001', first), 'cecil-001', '0', 'inactive');
+      // Act: the goes-badly put back; then, from there, the lessons too.
+      const first = chooseQuestState(preview, 'cecil-001', 'goes-badly', 'inactive');
+      const both = chooseQuestState(preview.with('quest.states', 'cecil-001', first), 'cecil-001', 'lessons', 'inactive');
 
       // Assert.
       expect([ first, both ])
-        .toStrictEqual([ { objectives: { 0: 'completed' } }, undefined ]);
+        .toStrictEqual([ { objectives: { lessons: 'completed' } }, undefined ]);
     });
 
     it('leaves an objective alone for an option that names no state', () =>
     {
       // Arrange.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'active', objectives: { 1: 'active' } });
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'active', objectives: { 'goes-badly': 'active' } });
 
       // Act.
-      const value = chooseQuestState(preview, 'cecil-001', '1', 'sideways');
+      const value = chooseQuestState(preview, 'cecil-001', 'goes-badly', 'sideways');
 
       // Assert.
       expect(value)

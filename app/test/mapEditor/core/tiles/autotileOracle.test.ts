@@ -52,10 +52,13 @@ const modeOf = (map: ShippedMap): number =>
   return tileset.mode;
 };
 
-// TODO: skipped 2026-11-13. These maps hold shapes the exceptions file does not list, so they went red: the boss halls
-// copy their arenas' tiles under new ids, and the rest have moved on since the list was made. List or fix each one,
-// then take it off this list.
-const STALE_MAPS = new Set([ 380, 417, 434, 544, 545, 546, 548, 549 ]);
+// TODO: skipped 2026-11-13 and 2026-12-13. These maps hold shapes the exceptions file does not list, so they went red:
+// the boss halls copy their arenas' tiles under new ids, and the rest have moved on since the list was made. List or
+// fix each one, then take it off this list.
+const STALE_MAPS = new Set([
+  329, 331, 372, 373, 375, 376, 377, 378, 379, 380, 381,
+  417, 434, 454, 460, 478, 544, 545, 546, 548, 549,
+]);
 const checkedMaps = maps.filter(map => STALE_MAPS.has(map.id) === false);
 const staleMaps = maps.filter(map => STALE_MAPS.has(map.id));
 

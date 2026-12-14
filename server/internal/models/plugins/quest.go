@@ -23,8 +23,13 @@ type QuestDefinition struct {
 }
 
 // QuestObjective is one step toward completing a quest.
+//
+// Key is the name events reach the step by: the progress-quest command, the page and choice tags, and the script
+// calls. It holds only letters, digits, underscores, dots and hyphens, is unique within its quest, and is never a quest
+// state word or a plain number, which the game's tags would read as something else. The step's place in the list is
+// its order, so nothing here numbers it. Key leads the struct because the file's field order follows it.
 type QuestObjective struct {
-	Id              int                `json:"id"`
+	Key             string             `json:"key"`
 	Type            string             `json:"type"`
 	Description     string             `json:"description"`
 	Logs            QuestObjectiveLogs `json:"logs"`

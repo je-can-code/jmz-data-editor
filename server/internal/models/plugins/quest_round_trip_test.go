@@ -3,6 +3,7 @@ package plugins
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,7 @@ func questFileWithSlay(slay string) []byte {
 				"unknownHint": "", "overview": "", "recommendedLevel": 0, "iconIndex": 0,
 				"objectives": [
 					{
-						"id": 0, "type": "slay", "description": "Thin out the mutants.",
+						"key": "thin-out", "type": "slay", "description": "Thin out the mutants.",
 						"logs": { "inactive": "", "active": "", "completed": "", "failed": "", "missed": "" },
 						"fulfillment": {
 							"indiscriminate": { "hint": "" },
@@ -109,5 +110,45 @@ func TestQuestSlayWritesAnExplicitNullStateListAsEmpty(t *testing.T) {
 	// Assert.
 	if written != want {
 		t.Errorf("a null state list was not written as empty:\n got %s\nwant %s", written, want)
+	}
+}
+
+// TestQuestObjectiveWritesItsKeyFirst holds that an objective is written key first, its fields in the model's order, so
+// a file laid out by anything else in the same order matches the editor's own save byte for byte.
+func TestQuestObjectiveWritesItsKeyFirst(t *testing.T) {
+	// Arrange- the smallest quest file, its one objective keyed "thin-out".
+	config := decodeQuestsStrictly(t, questFileWithSlay(`{ "id": 7, "amount": 1 }`))
+
+	// Act.
+	written, err := json.Marshal(config.Quests[0].Objectives[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert- the key as written, ahead of every other field.
+	if !bytes.HasPrefix(written, []byte(`{"key":"thin-out","type":"slay",`)) {
+		t.Errorf("the objective was not written key first:\n got %s", written)
+	}
+}
+
+// TestQuestObjectiveRefusesTheRetiredNumericId holds that a file still numbering its objectives is refused, rather than
+// read with every key blank, which the next save would write back out for good.
+func TestQuestObjectiveRefusesTheRetiredNumericId(t *testing.T) {
+	// Arrange- the same file, its objective numbered the old way instead of keyed.
+	keyed := questFileWithSlay(`{ "id": 7, "amount": 1 }`)
+	numbered := bytes.Replace(keyed, []byte(`"key": "thin-out"`), []byte(`"id": 0`), 1)
+	if bytes.Equal(keyed, numbered) {
+		t.Fatal("the fixture was not renumbered, so this test would prove nothing")
+	}
+
+	// Act- read the way the API's read does.
+	var config QuestConfiguration
+	decoder := json.NewDecoder(bytes.NewReader(numbered))
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(&config)
+
+	// Assert- refused, naming the field the model no longer has.
+	if err == nil || !strings.Contains(err.Error(), `unknown field "id"`) {
+		t.Errorf("a numbered objective was not refused: %v", err)
 	}
 }

@@ -4,17 +4,20 @@ import { command, page, text } from '../../support/eventKindFixtures.ts';
 
 /*
  * J-OMNI-Quests' page tags, read exactly as the plugin reads them: from a page's comment lines, its first line (108) and
- * any later one (408) alike, each offered only when it is one tag filling the whole line, in the order written. Three
- * shapes: [QUEST_KEY] waits for the quest to be active, [QUEST_KEY, OBJECTIVE_ID] for that objective to be active, and
- * [QUEST_KEY, OBJECTIVE_ID, STATE] for that objective to be in the state named (inactive, active, completed, failed or
- * missed, in any case), a negative id there waiting on the quest itself. Case never matters, and one space may follow
- * the colon and each comma.
+ * any later one (408) alike, each offered only when it is one tag filling the whole line, in the order written. Four
+ * shapes, tried in the plugin's order: [QUEST_KEY, OBJECTIVE_KEY, STATE] waits for that objective to be in the state
+ * named (inactive, active, completed, failed or missed, in any case); [QUEST_KEY, STATE] for the quest itself to be in
+ * it; [QUEST_KEY, OBJECTIVE_KEY] for that objective to be active; and [QUEST_KEY] for the quest to be active. Case never
+ * matters, and one space may follow the colon and each comma.
  *
- * The bracketed list is read the way J-Base's mapper reads any list, which reads a key made of a number, or of true or
- * false, as a number or a yes or no: no quest's key is ever one, so such a tag names no quest. A two-part tag with a
- * negative id, a state the plugin does not know, a fourth part, an empty list, a key holding a space, two spaces after a
- * comma, and the choice family, which gates a Show Choices branch, are no page tags at all; nor is a line holding words
- * besides its tag, a tag in a message, or a comment holding no text.
+ * The order is what gives a two-part tag its meaning: a state word there waits on the quest, while a key that only
+ * begins like one is an objective. And every key is taken exactly as written, the way the plugin takes what its
+ * patterns capture, so a key that looks like a number or a yes or no is still a key, and the numbers older tags named
+ * objectives by now name objectives keyed by those numbers, which no quest has.
+ *
+ * A state the plugin does not know, a fourth part, an empty list, a key holding a space, two spaces after a comma, and
+ * the choice family, which gates a Show Choices branch, are no page tags at all; nor is a line holding words besides
+ * its tag, a tag in a message, or a comment holding no text.
  */
 describe('questTags', () =>
 {
@@ -30,13 +33,13 @@ describe('questTags', () =>
 
       // Assert.
       expect(tag)
-        .toStrictEqual({ written: 'herbalist_delivery', key: 'herbalist_delivery', objectiveId: null, state: 'active' });
+        .toStrictEqual({ key: 'herbalist_delivery', objectiveKey: '', state: 'active' });
     });
 
     it('reads a quest and an objective as waiting for that objective to be active, with a space after the comma or none', () =>
     {
-      // Arrange.
-      const lines = [ '<pageQuestCondition:[herbalist_delivery, 2]>', '<pageQuestCondition:[herbalist_delivery,2]>' ];
+      // Arrange: the second objective's key only begins like a state, so it is no state.
+      const lines = [ '<pageQuestCondition:[herbalist_delivery, ask-millie]>', '<pageQuestCondition:[herbalist_delivery,completed-it]>' ];
 
       // Act.
       const tags = lines.map(readQuestTag);
@@ -44,8 +47,33 @@ describe('questTags', () =>
       // Assert.
       expect(tags)
         .toStrictEqual([
-          { written: 'herbalist_delivery', key: 'herbalist_delivery', objectiveId: 2, state: 'active' },
-          { written: 'herbalist_delivery', key: 'herbalist_delivery', objectiveId: 2, state: 'active' },
+          { key: 'herbalist_delivery', objectiveKey: 'ask-millie', state: 'active' },
+          { key: 'herbalist_delivery', objectiveKey: 'completed-it', state: 'active' },
+        ]);
+    });
+
+    it('reads a quest and each of the five states, in any case, as waiting for the quest itself to be in it', () =>
+    {
+      // Arrange: a state word where an objective's key could stand, which the plugin tries as a state first.
+      const lines = [
+        '<pageQuestCondition:[main-004, inactive]>',
+        '<pageQuestCondition:[main-004, Active]>',
+        '<pageQuestCondition:[main-004, COMPLETED]>',
+        '<pageQuestCondition:[main-004,failed]>',
+        '<PAGEQUESTCONDITION: [main-004, missed]>',
+      ];
+
+      // Act.
+      const tags = lines.map(readQuestTag);
+
+      // Assert.
+      expect(tags)
+        .toStrictEqual([
+          { key: 'main-004', objectiveKey: '', state: 'inactive' },
+          { key: 'main-004', objectiveKey: '', state: 'active' },
+          { key: 'main-004', objectiveKey: '', state: 'completed' },
+          { key: 'main-004', objectiveKey: '', state: 'failed' },
+          { key: 'main-004', objectiveKey: '', state: 'missed' },
         ]);
     });
 
@@ -53,11 +81,11 @@ describe('questTags', () =>
     {
       // Arrange.
       const lines = [
-        '<pageQuestCondition:[richpoor-001, 0, inactive]>',
-        '<pageQuestCondition:[richpoor-001, 1, Active]>',
-        '<pageQuestCondition:[richpoor-001, 2, COMPLETED]>',
-        '<pageQuestCondition:[richpoor-001,3,failed]>',
-        '<PAGEQUESTCONDITION: [richpoor-001, 4, missed]>',
+        '<pageQuestCondition:[richpoor-001, meet-the-rich, inactive]>',
+        '<pageQuestCondition:[richpoor-001, meet-the-rich, Active]>',
+        '<pageQuestCondition:[richpoor-001, meet-the-poor, COMPLETED]>',
+        '<pageQuestCondition:[richpoor-001,choose,failed]>',
+        '<PAGEQUESTCONDITION: [richpoor-001, choose, missed]>',
       ];
 
       // Act.
@@ -66,38 +94,25 @@ describe('questTags', () =>
       // Assert.
       expect(tags)
         .toStrictEqual([
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: 0, state: 'inactive' },
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: 1, state: 'active' },
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: 2, state: 'completed' },
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: 3, state: 'failed' },
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: 4, state: 'missed' },
+          { key: 'richpoor-001', objectiveKey: 'meet-the-rich', state: 'inactive' },
+          { key: 'richpoor-001', objectiveKey: 'meet-the-rich', state: 'active' },
+          { key: 'richpoor-001', objectiveKey: 'meet-the-poor', state: 'completed' },
+          { key: 'richpoor-001', objectiveKey: 'choose', state: 'failed' },
+          { key: 'richpoor-001', objectiveKey: 'choose', state: 'missed' },
         ]);
     });
 
-    it('reads a negative objective in the three-part shape, which waits on the quest itself, and an id as a number', () =>
+    it('takes every key exactly as written, numbers, yes and no, and the old numbering\'s objectives alike', () =>
     {
-      // Arrange: the shape every shipped quest-giver uses, and an objective written with a leading zero.
-      const lines = [ '<pageQuestCondition:[cerak-001, -1, inactive]>', '<pageQuestCondition:[cerak-001, 007]>' ];
-
-      // Act.
-      const tags = lines.map(readQuestTag);
-
-      // Assert.
-      expect(tags)
-        .toStrictEqual([
-          { written: 'cerak-001', key: 'cerak-001', objectiveId: -1, state: 'inactive' },
-          { written: 'cerak-001', key: 'cerak-001', objectiveId: 7, state: 'active' },
-        ]);
-    });
-
-    it('reads a key the mapper reads as a number, or as true or false, as naming no quest, keeping what is written', () =>
-    {
-      // Arrange: a key starting with digits, a decimal, a word for infinity, and true in capitals.
+      // Arrange: a key starting with digits, a decimal, a word for infinity, true in capitals, and the two shapes older
+      // tags named objectives by, a number and a negative one.
       const lines = [
         '<pageQuestCondition:[2nd-errand]>',
         '<pageQuestCondition:[1.5, 2]>',
         '<pageQuestCondition:[Infinity, 0, inactive]>',
         '<pageQuestCondition:[TRUE]>',
+        '<pageQuestCondition:[cerak-001, -1, inactive]>',
+        '<pageQuestCondition:[herbalist_delivery, -1]>',
       ];
 
       // Act.
@@ -106,37 +121,25 @@ describe('questTags', () =>
       // Assert.
       expect(tags)
         .toStrictEqual([
-          { written: '2nd-errand', key: null, objectiveId: null, state: 'active' },
-          { written: '1.5', key: null, objectiveId: 2, state: 'active' },
-          { written: 'Infinity', key: null, objectiveId: 0, state: 'inactive' },
-          { written: 'TRUE', key: null, objectiveId: null, state: 'active' },
+          { key: '2nd-errand', objectiveKey: '', state: 'active' },
+          { key: '1.5', objectiveKey: '2', state: 'active' },
+          { key: 'Infinity', objectiveKey: '0', state: 'inactive' },
+          { key: 'TRUE', objectiveKey: '', state: 'active' },
+          { key: 'cerak-001', objectiveKey: '-1', state: 'inactive' },
+          { key: 'herbalist_delivery', objectiveKey: '-1', state: 'active' },
         ]);
-    });
-
-    it('keeps a key that only begins like a number, or only holds the word true, as text', () =>
-    {
-      // Arrange: near misses of the keys above: no digit at the start, a lone hyphen, and true inside a longer key.
-      const lines = [ '<pageQuestCondition:[e5]>', '<pageQuestCondition:[-]>', '<pageQuestCondition:[true-love, 1]>' ];
-
-      // Act.
-      const keys = lines.map(line => readQuestTag(line)?.key);
-
-      // Assert.
-      expect(keys)
-        .toStrictEqual([ 'e5', '-', 'true-love' ]);
     });
 
     it('reads no tag from a shape the plugin does not declare, two spaces, the choice family, or another plugin\'s tag', () =>
     {
-      // Arrange: a negative id with no state; an unknown state; a fourth part; an empty list; a key holding a space; two
-      // spaces after a comma; a choice tag; J-TIME's hours.
+      // Arrange: an unknown state; a fourth part; an empty list; a key holding a space; two spaces after a comma; a
+      // choice tag; J-TIME's hours.
       const lines = [
-        '<pageQuestCondition:[herbalist_delivery, -1]>',
-        '<pageQuestCondition:[herbalist_delivery, 1, done]>',
-        '<pageQuestCondition:[herbalist_delivery, 1, active, 2]>',
+        '<pageQuestCondition:[herbalist_delivery, ask-millie, done]>',
+        '<pageQuestCondition:[herbalist_delivery, ask-millie, active, 2]>',
         '<pageQuestCondition:[]>',
         '<pageQuestCondition:[herbalist delivery]>',
-        '<pageQuestCondition:[herbalist_delivery,  1]>',
+        '<pageQuestCondition:[herbalist_delivery,  ask-millie]>',
         '<choiceQuestCondition:[herbalist_delivery]>',
         '<hourRangePage:18-5>',
       ];
@@ -146,7 +149,7 @@ describe('questTags', () =>
 
       // Assert.
       expect(tags)
-        .toStrictEqual([ null, null, null, null, null, null, null, null ]);
+        .toStrictEqual([ null, null, null, null, null, null, null ]);
     });
   });
 
@@ -157,9 +160,9 @@ describe('questTags', () =>
       // Arrange: a quest-giver's page waiting for the next quest to be inactive and the last one completed, with its
       // light between them on the comment's second line.
       const shown = page([
-        command(108, [ '<pageQuestCondition:[richpoor-002, -1, inactive]>' ]),
+        command(108, [ '<pageQuestCondition:[richpoor-002, inactive]>' ]),
         command(408, [ '<light:[2]>' ]),
-        command(408, [ '<pageQuestCondition:[richpoor-001, -1, completed]>' ]),
+        command(408, [ '<pageQuestCondition:[richpoor-001, completed]>' ]),
       ]);
 
       // Act.
@@ -168,8 +171,8 @@ describe('questTags', () =>
       // Assert.
       expect(tags)
         .toStrictEqual([
-          { written: 'richpoor-002', key: 'richpoor-002', objectiveId: -1, state: 'inactive' },
-          { written: 'richpoor-001', key: 'richpoor-001', objectiveId: -1, state: 'completed' },
+          { key: 'richpoor-002', objectiveKey: '', state: 'inactive' },
+          { key: 'richpoor-001', objectiveKey: '', state: 'completed' },
         ]);
     });
 

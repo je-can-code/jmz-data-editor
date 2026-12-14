@@ -13,9 +13,11 @@ import {
 
 /*
  * What the preview sets of a quest is the quest's own state, or nothing so the quest stays where its objectives put it,
- * and each objective set, by id. It is kept in the preview as plain JSON the core never reads, so it is read back
- * leniently: anything J-OMNI-Quests has no state for, an objective named by no id, and an objective left in the state a
- * new game starts it in all read as nothing set, and a quest set to nothing at all is not kept.
+ * and each objective set, by key. It is kept in the preview as plain JSON the core never reads, so it is read back
+ * leniently: anything J-OMNI-Quests has no state for, an objective named by no key the game could name one by (the
+ * numbers older sessions named objectives by among them), and an objective left in the state a new game starts it in
+ * all read as nothing set, and a quest set to nothing at all is not kept. Objectives are written in order of their
+ * keys, so the same setting is always written alike.
  *
  * A quest is shown as the preview sets it, exactly as the plugin would hold it: each objective set in its state, and the
  * quest in a state of its own where the preview gives it one, whatever its objectives say, as the plugin's Finalize Quest
@@ -27,16 +29,16 @@ import {
 describe('questPreview', () =>
 {
   /**
-   * Cecil's first quest as a new game tracks it: three objectives, all inactive.
+   * Cecil's first quest as a new game tracks it: three objectives, all inactive, in an order no sort by key keeps.
    */
   const DRILLS: TrackedQuest = {
     key: 'cecil-001',
     name: 'Drills',
     state: 'inactive',
     objectives: [
-      { id: 0, state: 'inactive', description: 'The town\'s only guard wants lessons.' },
-      { id: 1, state: 'inactive', description: 'It goes badly. Then less badly.' },
-      { id: 2, state: 'inactive', description: 'Teaching teaches the teacher.' },
+      { key: 'lessons', state: 'inactive', description: 'The town\'s only guard wants lessons.' },
+      { key: 'goes-badly', state: 'inactive', description: 'It goes badly. Then less badly.' },
+      { key: 'teaching', state: 'inactive', description: 'Teaching teaches the teacher.' },
     ],
   };
 
@@ -58,27 +60,31 @@ describe('questPreview', () =>
     it('keeps the quest\'s own state, and each objective set to a state the plugin has', () =>
     {
       // Arrange.
-      const value: JsonValue = { state: 'completed', objectives: { 1: 'active', 3: 'missed' } };
+      const value: JsonValue = { state: 'completed', objectives: { 'goes-badly': 'active', teaching: 'missed' } };
 
       // Act.
       const setting = readQuestSetting(value);
 
       // Assert.
       expect([ setting.state, [ ...setting.objectives ] ])
-        .toStrictEqual([ 'completed', [ [ 1, 'active' ], [ 3, 'missed' ] ] ]);
+        .toStrictEqual([ 'completed', [ [ 'goes-badly', 'active' ], [ 'teaching', 'missed' ] ] ]);
     });
 
-    it('drops a state the plugin does not have, an objective named by no id, and one left as a new game starts it', () =>
+    it('drops a state the plugin does not have, an objective named by no key the game could name one by, and one left as a new game starts it', () =>
     {
-      // Arrange: a quest "done", objective 1 "finished", objectives named x and -1, objective 2 inactive, and 4 failed.
-      const value: JsonValue = { state: 'done', objectives: { 1: 'finished', x: 'active', '-1': 'active', 2: 'inactive', 4: 'failed' } };
+      // Arrange: a quest "done"; the lessons "finished"; a key holding a space; the old numbering's 1 and -1; a state
+      // word; the goes-badly inactive; and the teaching failed.
+      const value: JsonValue = {
+        state: 'done',
+        objectives: { lessons: 'finished', 'a b': 'active', 1: 'active', '-1': 'active', completed: 'active', 'goes-badly': 'inactive', teaching: 'failed' },
+      };
 
       // Act.
       const setting = readQuestSetting(value);
 
       // Assert.
       expect([ setting.state, [ ...setting.objectives ] ])
-        .toStrictEqual([ null, [ [ 4, 'failed' ] ] ]);
+        .toStrictEqual([ null, [ [ 'teaching', 'failed' ] ] ]);
     });
 
     it('reads no objective from objectives that are no object', () =>
@@ -110,13 +116,13 @@ describe('questPreview', () =>
         .toBeUndefined();
     });
 
-    it('writes the quest\'s own state alone, its objectives alone in order of their ids, or both, and reads them back', () =>
+    it('writes the quest\'s own state alone, its objectives alone in order of their keys, or both, and reads them back', () =>
     {
-      // Arrange: the quest completed; objectives 2 and 0 set, in that order; and both.
+      // Arrange: the quest completed; the teaching and the goes-badly set, in that order; and both.
       const settings = [
         { state: 'completed' as const, objectives: new Map() },
-        { state: null, objectives: new Map([ [ 2, 'active' as const ], [ 0, 'completed' as const ] ]) },
-        { state: 'missed' as const, objectives: new Map([ [ 1, 'failed' as const ] ]) },
+        { state: null, objectives: new Map([ [ 'teaching', 'active' as const ], [ 'goes-badly', 'completed' as const ] ]) },
+        { state: 'missed' as const, objectives: new Map([ [ 'lessons', 'failed' as const ] ]) },
       ];
 
       // Act.
@@ -126,8 +132,8 @@ describe('questPreview', () =>
       const readBack = values.map(value => readQuestSetting(value)).map(setting => [ setting.state, [ ...setting.objectives ] ]);
       expect([ values.map(value => JSON.stringify(value)), readBack ])
         .toStrictEqual([
-          [ '{"state":"completed"}', '{"objectives":{"0":"completed","2":"active"}}', '{"state":"missed","objectives":{"1":"failed"}}' ],
-          [ [ 'completed', [] ], [ null, [ [ 0, 'completed' ], [ 2, 'active' ] ] ], [ 'missed', [ [ 1, 'failed' ] ] ] ],
+          [ '{"state":"completed"}', '{"objectives":{"goes-badly":"completed","teaching":"active"}}', '{"state":"missed","objectives":{"lessons":"failed"}}' ],
+          [ [ 'completed', [] ], [ null, [ [ 'goes-badly', 'completed' ], [ 'teaching', 'active' ] ] ], [ 'missed', [ [ 'lessons', 'failed' ] ] ] ],
         ]);
     });
   });
@@ -217,8 +223,8 @@ describe('questPreview', () =>
   {
     it('puts a quest where its objectives as set put it, leaving a state of its own aside', () =>
     {
-      // Arrange: objective 1 under way, with the quest completed of its own.
-      const setting = readQuestSetting({ state: 'completed', objectives: { 1: 'active' } });
+      // Arrange: the goes-badly under way, with the quest completed of its own.
+      const setting = readQuestSetting({ state: 'completed', objectives: { 'goes-badly': 'active' } });
 
       // Act.
       const state = followedStateOf(DRILLS, setting);
@@ -228,11 +234,11 @@ describe('questPreview', () =>
         .toBe('active');
     });
 
-    it('keeps the state the log gives a quest while the preview sets none of its objectives, ids it lacks included', () =>
+    it('keeps the state the log gives a quest while the preview sets none of its objectives, keys it lacks included', () =>
     {
-      // Arrange: a quest a game in progress tracks under way with no objective begun, and objective 7 set, which it lacks.
+      // Arrange: a quest a game in progress tracks under way with no objective begun, and an objective set it lacks.
       const underWay: TrackedQuest = { ...DRILLS, state: 'active' };
-      const setting = readQuestSetting({ objectives: { 7: 'completed' } });
+      const setting = readQuestSetting({ objectives: { rest: 'completed' } });
 
       // Act.
       const state = followedStateOf(underWay, setting);
@@ -248,7 +254,7 @@ describe('questPreview', () =>
     it('hands back the quest itself while the preview sets nothing of it, though it sets a quest whose key is alike', () =>
     {
       // Arrange: Cecil's second quest set.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-0011', { state: 'completed' }).with('quest.states', 'cecil-002', { objectives: { 1: 'active' } });
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-0011', { state: 'completed' }).with('quest.states', 'cecil-002', { objectives: { 'goes-badly': 'active' } });
 
       // Act.
       const shown = questAt(DRILLS, preview);
@@ -260,8 +266,8 @@ describe('questPreview', () =>
 
     it('shows each objective set in its state, every other as a new game has it, and the quest where they put it', () =>
     {
-      // Arrange: objective 0 done and 1 under way.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { 0: 'completed', 1: 'active' } });
+      // Arrange: the lessons done and the goes-badly under way.
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { objectives: { lessons: 'completed', 'goes-badly': 'active' } });
 
       // Act.
       const shown = questAt(DRILLS, preview);
@@ -273,8 +279,8 @@ describe('questPreview', () =>
 
     it('shows the quest in a state of its own whatever its objectives say', () =>
     {
-      // Arrange: the quest missed of its own, with objective 1 under way.
-      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'missed', objectives: { 1: 'active' } });
+      // Arrange: the quest missed of its own, with the goes-badly under way.
+      const preview = GamePreview.FRESH.with('quest.states', 'cecil-001', { state: 'missed', objectives: { 'goes-badly': 'active' } });
 
       // Act.
       const shown = questAt(DRILLS, preview);

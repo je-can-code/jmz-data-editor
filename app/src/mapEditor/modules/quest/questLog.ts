@@ -32,7 +32,7 @@ const DIVIDER_PREFIXES: readonly string[] = [ '__', '==', '--' ];
  * One objective as the server serves it, as far as the game's tracking and the editor's words read it.
  */
 type ServedObjective = {
-  readonly id: number;
+  readonly key: string;
   readonly description: string;
 };
 
@@ -55,18 +55,18 @@ type QuestConfig = {
 };
 
 /**
- * One objective as the game tracks it (TrackedOmniObjective): its id, its state, and the description the config gives
+ * One objective as the game tracks it (TrackedOmniObjective): its key, its state, and the description the config gives
  * it, which the game reads from the config as the editor does.
  */
 type TrackedObjective = {
-  readonly id: number;
+  readonly key: string;
   readonly state: QuestState;
   readonly description: string;
 };
 
 /**
  * One quest as the game tracks it (TrackedOmniQuest): its key, the name the config gives it, its state, and its
- * objectives, ordered by id.
+ * objectives, in the order the config lists them.
  */
 type TrackedQuest = {
   readonly key: string;
@@ -92,15 +92,14 @@ const isDivider = (name: string): boolean =>
 
 /**
  * Tracks one quest as a new game starts it, as Game_Party#toTrackedOmniQuest does: the quest inactive, and every one of
- * its objectives inactive, ordered by id as TrackedOmniQuest orders them.
+ * its objectives inactive, in the order the config lists them, which is the order TrackedOmniQuest keeps.
  * @param {ServedQuest} quest The quest as the config lists it.
  * @returns {TrackedQuest} The quest as the new game tracks it.
  */
 const trackedOnNewGame = (quest: ServedQuest): TrackedQuest =>
 {
-  const objectives = [ ...(quest.objectives ?? []) ]
-    .sort((left, right) => left.id - right.id)
-    .map(objective => ({ id: objective.id, state: 'inactive' as const, description: objective.description }));
+  const objectives = (quest.objectives ?? [])
+    .map(objective => ({ key: objective.key, state: 'inactive' as const, description: objective.description }));
   return { key: quest.key, name: quest.name, state: 'inactive', objectives };
 };
 
