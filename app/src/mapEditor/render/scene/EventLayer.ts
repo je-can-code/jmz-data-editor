@@ -12,9 +12,11 @@ import type {
   MarkerClassifier,
   TextureSource as ImageSource,
 } from '../../core/renderer/MapRenderer.ts';
+import { NO_START, startCellOn, startImage, type PlayerStart } from '../../core/system/playerStart.ts';
 import { drawFootprint } from './footprintDrawing.ts';
 import { GHOST_ALPHA } from './GhostTiles.ts';
 import { MARKER_WORLD_SIZE, markerFrame, markerScale, markerSpriteScale } from './markerAtlas.ts';
+import { buildStartBadge } from './startBadge.ts';
 import {
   compareDrawOrder,
   eventFrame,
@@ -191,6 +193,21 @@ class EventLayer
    */
   readonly ghosts = new Container();
 
+  /**
+   * The mark of where a new game starts, meant to sit over the markers: on the map the game starts on, the party's
+   * leader standing on the start tile with a badge above its head, or the badge alone. It is the editor's own, so no
+   * click ever picks it and nothing counts it among the events.
+   */
+  readonly start = new Container();
+
+  #playerStart: PlayerStart = NO_START;
+
+  /**
+   * The badge in the start's mark, which keeps a size that can be read zoomed out, as the markers do; null while the map
+   * shown marks no start.
+   */
+  #startBadge: Container | null = null;
+
   #ghostEvents: readonly GhostEvent[] = [];
 
   /**
@@ -300,6 +317,36 @@ class EventLayer
   }
 
   /**
+   * How the start's mark draws on the map shown: the leader and its badge, the badge alone, or nothing, on a map the game
+   * does not start on, or while the leader's sheet is still loading.
+   * @returns {'leader' | 'badge' | 'none'} What it draws.
+   */
+  get startMark(): 'leader' | 'badge' | 'none'
+  {
+    if (this.#startBadge === null)
+    {
+      return 'none';
+    }
+
+    return this.start.children.length > 1
+      ? 'leader'
+      : 'badge';
+  }
+
+  /**
+   * Marks where a new game starts, on the map it starts on (see MapRenderer#setPlayerStart): the leader standing on the
+   * tile as the engine stands the player, facing down and still, under a badge saying so. A leader whose sheet is still
+   * loading shows once it lands; one whose sheet is missing, like a party with no leader at all, shows the badge alone.
+   * @param {PlayerStart} start The start, as last read.
+   */
+  setPlayerStart(start: PlayerStart): void
+  {
+    this.#playerStart = start;
+    this.#buildStart();
+    this.#onChange();
+  }
+
+  /**
    * Shows the events no page holds for, faded, or hides them as the game does, so a map shows only what the game draws.
    * A hidden one draws nothing and no click finds it.
    * @param {boolean} shown True to show them.
@@ -388,6 +435,7 @@ class EventLayer
     this.#markerScale = scale;
     const spriteScale = markerSpriteScale(scale);
     this.markers.children.forEach(marker => marker.scale.set(spriteScale));
+    this.#startBadge?.scale.set(spriteScale);
     this.#ghostRoots.forEach(drawing =>
     {
       if (drawing !== null && drawing.marker)
@@ -412,6 +460,9 @@ class EventLayer
 
     context.document.eventIds().forEach(id => this.#build(id));
     this.#sort();
+
+    // the start's mark follows the map shown, which another map may have just replaced.
+    this.#buildStart();
     this.#onChange();
   }
 
@@ -551,7 +602,55 @@ class EventLayer
     this.markers.destroy();
     this.footprints.destroy();
     this.ghosts.destroy({ children: true });
+    this.start.destroy({ children: true });
+    this.#startBadge = null;
     this.#forgetMarkerTextures();
+  }
+
+  /**
+   * Draws the start's mark afresh, for the start and the map as they stand: the leader and its badge, the badge alone, or
+   * nothing on a map the game does not start on. A leader whose sheet is still loading draws nothing yet; the sheet
+   * landing draws it.
+   */
+  #buildStart(): void
+  {
+    this.start.removeChildren().forEach(child => child.destroy({ children: true }));
+    this.#startBadge = null;
+    const context = this.#context;
+    const cell = context === null ? null : startCellOn(this.#playerStart, context.document.mapId);
+    if (context === null || cell === null)
+    {
+      return;
+    }
+
+    // the leader's sheet loads like any event's; while it loads, nothing shows, so the mark never flickers to a badge.
+    const { tileSize } = context;
+    const image = startImage(this.#playerStart);
+    const source = image === null ? null : this.#sourceFor({ image } as RmmzEventPage);
+    if (image !== null && source === null && this.#awaitsSheet(image))
+    {
+      return;
+    }
+
+    // the leader stands on the tile as the engine stands the player, its feet on the tile's foot, the badge over its head;
+    // with no leader to draw, the badge sits on the tile's middle.
+    const frame = image === null || source === null ? null : eventFrame(image, { width: source.width, height: source.height }, tileSize);
+    let badgeFoot = (cell.y + 0.5) * tileSize;
+    if (image !== null && source !== null && frame !== null)
+    {
+      const placement = eventPlacement(cell.x, cell.y, image, 1, false, tileSize);
+      const leader = new Container();
+      leader.position.set(placement.x, placement.y);
+      this.#addBodies(leader, source, frame, 0);
+      this.start.addChild(leader);
+      badgeFoot = placement.y - frame.height - 2;
+    }
+
+    const badge = buildStartBadge();
+    badge.position.set((cell.x + 0.5) * tileSize, badgeFoot);
+    badge.scale.set(markerSpriteScale(this.#markerScale));
+    this.start.addChild(badge);
+    this.#startBadge = badge;
   }
 
   /**
@@ -1143,6 +1242,12 @@ class EventLayer
     if (this.#ghostEvents.some(ghost => drawsWith(this.#ghostLook(ghost, context).image)))
     {
       this.#buildGhosts();
+    }
+
+    // and so can the leader marking the start.
+    if (this.#playerStart.characterName === name)
+    {
+      this.#buildStart();
     }
 
     this.#onChange();

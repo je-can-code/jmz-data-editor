@@ -109,7 +109,6 @@ declare namespace Rmmz {
     interface RPG_Armor
       extends Core.RPG_EquipItem {
       atypeId: number;
-      kind: 3;
     }
 
     interface RPG_Class
@@ -145,7 +144,6 @@ declare namespace Rmmz {
       consumable: boolean;
       itypeId: number;
       price: number;
-      kind: 1;
     }
 
     /**
@@ -202,7 +200,6 @@ declare namespace Rmmz {
       extends Core.RPG_EquipItem {
       animationId: number;
       wtypeId: number;
-      kind: 2;
     }
   }
 

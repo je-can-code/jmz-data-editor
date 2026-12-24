@@ -13,9 +13,10 @@ import { buildMapJson } from '../../support/fixtures.ts';
  * A map's weather is drawn as J-Weather draws it: the look the map's note names, or on an outdoor map naming none, the
  * sky's, each of its layers a batch of particles blended as the layer says, moved exactly as the plugin moves them,
  * settled on arrival, and drawn with the project's own pictures once they arrive, one sprite per particle, centred,
- * tinted as the layer is. A look the map names runs at the sky's strength under open sky, bent through the climate the
- * map names, from the config's own climates. An opt-out, a map naming no look under no sky, and a look the config does
- * not know draw nothing; a layer whose picture the project lacks draws
+ * tinted as the layer is. A look the map names runs at the strength it names, or at its middle one, whatever the sky is
+ * doing, unless it names a climate and no strength, when it answers the sky through the config's own climates. An
+ * opt-out, a map naming no look under no sky, and a look the config does not know draw nothing; a layer whose picture the
+ * project lacks draws
  * nothing and says so, and a layer whose stage names no picture draws that stage as nothing, as the game draws its empty
  * picture. A raindrop and its ripple are laid side by side on one canvas, so a layer draws in one batch.
  *
@@ -215,15 +216,15 @@ describe('MapWeather', () =>
         .toStrictEqual([ [ 'add', 'normal' ], [ [ 96, 48 ], [ 96, 48 ] ], { x: 96, y: 48, width: 720, height: 576 } ]);
     });
 
-    it('draws a darkening layer multiplied, and a look at the sky\'s strength under open sky', () =>
+    it('draws a darkening layer multiplied, and a look at the strength its map names, whatever the sky\'s', () =>
     {
-      // Arrange: clouds, and embers named on an outdoor map under a heavy sky.
+      // Arrange: clouds, and embers named heavy on an outdoor map under a light sky.
       const clouds = weatherOn();
       const embers = weatherOn();
 
       // Act.
       clouds.weather.draw(frame(mapWith('<weather:clouds>')));
-      embers.weather.draw(frame(mapWith('<weather:embers>'), { sky: { preset: 'clear', intensity: 'heavy', type: 'clear' } }));
+      embers.weather.draw(frame(mapWith('<weather:embers>\n<weatherIntensity:heavy>'), { sky: { preset: 'clear', intensity: 'light', type: 'clear' } }));
 
       // Assert: the heavy rung has one layer, of 40 to the default window.
       const heavy = embers.weather.describe() as { weather: unknown; layers: { stats: { count: number } }[] };
@@ -245,7 +246,7 @@ describe('MapWeather', () =>
         .toStrictEqual([ { preset: 'snow', intensity: 'moderate' }, [ 20 ], 1 ]);
     });
 
-    it('bends the sky\'s strength through the climate a map names, from the config\'s own climates', () =>
+    it('answers the sky through the climate a map names, from the config\'s own climates', () =>
     {
       // Arrange: embers named in a place answering a clear sky heavily and every other sky moderately, under a light
       // clear sky; and the same map with the config holding no climates at all.
@@ -259,10 +260,10 @@ describe('MapWeather', () =>
       bent.weather.draw(frame(map, { sky }));
       plain.weather.draw(frame(map, { sky }));
 
-      // Assert: the climate makes it heavy; with none to read, it follows the sky's light, which embers has no rung for.
+      // Assert: the climate makes it heavy; with none to read, it holds its middle strength rather than the sky's light.
       const weatherOf = (drawing: MapWeather) => (drawing.describe() as { weather: unknown }).weather;
       expect([ weatherOf(bent.weather), weatherOf(plain.weather) ])
-        .toStrictEqual([ { preset: 'embers', intensity: 'heavy' }, { preset: 'embers', intensity: 'light' } ]);
+        .toStrictEqual([ { preset: 'embers', intensity: 'heavy' }, { preset: 'embers', intensity: 'moderate' } ]);
     });
 
     it('fits each layer with its pictures once they arrive: a particle each, centred, tinted as the layer is', async () =>

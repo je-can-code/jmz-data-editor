@@ -6,7 +6,7 @@ import { pluginHeaderEntries } from '../core/commands/pluginHeaders/pluginHeader
 import { PluginHeaderStore } from '../core/commands/pluginHeaders/PluginHeaderLibrary.ts';
 import { namedRows } from '../core/commandList/databaseNames.ts';
 import { LocationPicks } from '../core/locations/LocationPicks.ts';
-import type { HandBuiltEditorEnvironment } from '../views/commandEditors/editorEnvironment.tsx';
+import type { HandBuiltEditorEnvironment, MessageSettingSource } from '../views/commandEditors/editorEnvironment.tsx';
 import { registerHandBuiltEditors } from '../views/commandEditors/registerHandBuiltEditors.tsx';
 import { commandListResourcesOf, projectNamesOf } from '../views/commandList/commandListResources.ts';
 
@@ -22,8 +22,8 @@ type CommandEditing = {
   readonly headers: PluginHeaderStore;
 
   /**
-   * What the hand-built editors were bound to: the server, the headers above, the database names once read, and,
-   * with a server to read maps from, the picker for a transfer's landing spot.
+   * What the hand-built editors were bound to: the server, the headers above, the database names once read, the
+   * window's plugin modules, and, with a server to read maps from, the picker for a transfer's landing spot.
    */
   readonly environment: HandBuiltEditorEnvironment;
 
@@ -43,8 +43,8 @@ type CommandEditing = {
 
 /**
  * Wires the two halves of command editing together for one window: the eight hand-built editors join the
- * registry, bound to the server, the plugin headers, the database names and the window's location picker, and the
- * commands the plugin headers declare join the catalog under their {@code Plugin:} names.
+ * registry, bound to the server, the plugin headers, the database names, the window's plugin modules and its location
+ * picker, and the commands the plugin headers declare join the catalog under their {@code Plugin:} names.
  *
  * Nothing is read until {@link CommandEditing.load}, so a window that never shows a command list never fetches a
  * plugin's source. When it does, the names are in place and the catalog holds the plugin entries before the
@@ -55,9 +55,15 @@ type CommandEditing = {
  * @param {MapEditorApi | null} api The server, or null when the window has none.
  * @param {CommandCatalog} catalog The window's catalog.
  * @param {CommandEditorRegistry} registry The window's hand-built editor registry.
+ * @param {MessageSettingSource} modules The window's plugin modules, whose settings Show Text offers under its own.
  * @returns {CommandEditing} The shared headers, the location asks, and how to read the headers.
  */
-const wireCommandEditing = (api: MapEditorApi | null, catalog: CommandCatalog, registry: CommandEditorRegistry): CommandEditing =>
+const wireCommandEditing = (
+  api: MapEditorApi | null,
+  catalog: CommandCatalog,
+  registry: CommandEditorRegistry,
+  modules: MessageSettingSource,
+): CommandEditing =>
 {
   const headers = new PluginHeaderStore();
   const locationPicks = new LocationPicks();
@@ -70,6 +76,7 @@ const wireCommandEditing = (api: MapEditorApi | null, catalog: CommandCatalog, r
     headers,
     names: kind => namedRows(names?.names() ?? null, kind),
     pickLocation: api === null ? undefined : locationPicks.pick,
+    modules,
   };
   registerHandBuiltEditors(registry, environment);
 

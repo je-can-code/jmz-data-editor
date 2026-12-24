@@ -4,6 +4,8 @@ import type { CommandFieldKind } from '../../core/commands/catalogTypes.ts';
 import { PluginHeaderStore, type PluginHeaderLibrary } from '../../core/commands/pluginHeaders/PluginHeaderLibrary.ts';
 import type { LocationPicker } from '../../core/locations/LocationPicks.ts';
 import type { RmmzMapInfo } from '../../core/model/rmmzTypes.ts';
+import type { MessageSetting } from '../../core/modules/PluginModule.ts';
+import type { PluginModuleRegistry } from '../../core/modules/PluginModuleRegistry.ts';
 
 /**
  * One row a picker offers: a database row's id and name.
@@ -20,8 +22,14 @@ type NamedOption = {
 type DatabaseNames = (kind: CommandFieldKind) => readonly NamedOption[];
 
 /**
+ * What Show Text reads of the window's plugin modules: the settings they add to it, and word of them switching on and
+ * off, which changes those settings.
+ */
+type MessageSettingSource = Pick<PluginModuleRegistry, 'subscribe' | 'revision' | 'messageSettings'>;
+
+/**
  * What the hand-built editors run on besides the command they edit: the server (faces, maps and plugin sources
- * come through it), the plugin headers, and the database names pickers offer.
+ * come through it), the plugin headers, the database names pickers offer, and the plugin modules.
  */
 type HandBuiltEditorEnvironment = {
   /**
@@ -44,12 +52,27 @@ type HandBuiltEditorEnvironment = {
    * window with a project server to read maps from.
    */
   readonly pickLocation?: LocationPicker;
+
+  /**
+   * The window's plugin modules, whose settings Show Text offers under its own, as J-Message-Bubbles adds who the message
+   * floats over; without them, Show Text offers its own settings alone.
+   */
+  readonly modules?: MessageSettingSource;
 };
 
 /**
  * An environment with no server, no headers and no names: every editor still opens, with plain inputs.
  */
 const EMPTY_ENVIRONMENT: HandBuiltEditorEnvironment = { api: null, headers: new PluginHeaderStore() };
+
+/**
+ * The plugin modules of an environment without any: they add no settings, and never switch on.
+ */
+const NO_MODULES: MessageSettingSource = {
+  subscribe: () => () => undefined,
+  revision: 0,
+  messageSettings: () => [],
+};
 
 /**
  * Carries the environment to the editors the registration bound it to.
@@ -104,6 +127,18 @@ const useDatabaseOptions = (kind: CommandFieldKind): readonly NamedOption[] =>
   return names === undefined
     ? []
     : names(kind);
+};
+
+/**
+ * Lists the settings the plugin modules add to Show Text, and re-renders as modules switch on and off, so a plugin
+ * enabled while a message is open offers its setting there at once.
+ * @returns {readonly MessageSetting[]} The settings, in the order the modules added them; empty without modules.
+ */
+const useMessageSettings = (): readonly MessageSetting[] =>
+{
+  const { modules = NO_MODULES } = useEditorEnvironment();
+  useSyncExternalStore(modules.subscribe, () => modules.revision);
+  return modules.messageSettings();
 };
 
 /**
@@ -162,6 +197,7 @@ export {
   useEditorEnvironment,
   useFaceNames,
   useMapInfos,
+  useMessageSettings,
   usePluginHeaders,
 };
-export type { DatabaseNames, HandBuiltEditorEnvironment, NamedOption };
+export type { DatabaseNames, HandBuiltEditorEnvironment, MessageSettingSource, NamedOption };

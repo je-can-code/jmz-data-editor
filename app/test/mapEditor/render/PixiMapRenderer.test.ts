@@ -104,31 +104,50 @@ describe('PixiMapRenderer', () =>
     const at = world.children.indexOf(slots.lighting);
     const layers = world.children.slice(at, at + 3);
 
-    // Assert: the slot holds the event layer's two groups, the footprints beneath the markers they join.
+    // Assert: the slot holds the event layer's three groups, the footprints beneath the markers they join, and the start's
+    // mark over both.
     expect([ layers, slots.markers.children.length ])
-      .toStrictEqual([ [ slots.lighting, slots.markers, slots.dim ], 2 ]);
+      .toStrictEqual([ [ slots.lighting, slots.markers, slots.dim ], 3 ]);
   });
 
-  it('shows the markers and the footprints only while the events show and the markers overlay is on', () =>
+  it('shows the markers, the footprints and the start\'s mark only while the events show and the markers overlay is on', () =>
   {
-    // Arrange: the event layer's footprints and markers, inside their slot.
+    // Arrange: the event layer's footprints, markers and start's mark, inside their slot.
     const renderer = new PixiMapRenderer();
     built.push(renderer);
-    const [ footprints, markers ] = renderer.slots.markers.children;
+    const [ footprints, markers, start ] = renderer.slots.markers.children;
     const shown: boolean[][] = [];
 
     // Act: the overlay on with the events, the overlay off, then the overlay on with the events hidden.
     renderer.setOverlays({ enabled: new Set([ 'markers' ]), definitions: [] });
-    shown.push([ footprints.visible, markers.visible ]);
+    shown.push([ footprints.visible, markers.visible, start.visible ]);
     renderer.setOverlays({ enabled: new Set([ 'grid' ]), definitions: [] });
-    shown.push([ footprints.visible, markers.visible ]);
+    shown.push([ footprints.visible, markers.visible, start.visible ]);
     renderer.setOverlays({ enabled: new Set([ 'markers' ]), definitions: [] });
     renderer.setLayerVisibility({ ...GAME_LOOK, layers: { ...GAME_LOOK.layers, events: false } });
-    shown.push([ footprints.visible, markers.visible ]);
+    shown.push([ footprints.visible, markers.visible, start.visible ]);
 
     // Assert.
     expect(shown)
-      .toStrictEqual([ [ true, true ], [ false, false ], [ false, false ] ]);
+      .toStrictEqual([ [ true, true, true ], [ false, false, false ], [ false, false, false ] ]);
+  });
+
+  it('hands where a new game starts to the event layer, which marks it', () =>
+  {
+    // Arrange: a renderer, watching what its event layer is handed.
+    const renderer = new PixiMapRenderer();
+    built.push(renderer);
+    const handed = vi.spyOn(EventLayer.prototype, 'setPlayerStart');
+    const start = { mapId: 4, x: 5, y: 7, characterName: 'Actor1', characterIndex: 0 };
+
+    // Act.
+    renderer.setPlayerStart(start);
+
+    // Assert.
+    const calls = [ ...handed.mock.calls ];
+    handed.mockRestore();
+    expect(calls)
+      .toStrictEqual([ [ start ] ]);
   });
 
   it('makes each module\'s lighting on a container of its own inside the lighting layer, and lets it go with the renderer', () =>

@@ -285,7 +285,7 @@ describe('EventsPanel', () =>
 
     // Assert.
     expect(opened)
-      .toStrictEqual([ { path: '/map.html?view=event&map=1&event=3', name: 'jmz-event-1-3', width: 1240, height: 820 } ]);
+      .toStrictEqual([ { path: '/map.html?view=event&map=1&event=3', name: 'jmz-event-1-3', width: 1240, height: 1100 } ]);
   });
 
   it('lists a blueprint\'s events under its name once its panel has focus, and opens one\'s window by the blueprint', async () =>
@@ -309,7 +309,7 @@ describe('EventsPanel', () =>
       .toStrictEqual([
         true,
         [ [ '3', 'chest-ore', '1, 1', 'Chest', 'Action button', '2' ] ],
-        [ { path: '/map.html?view=event&blueprint=k3x9q2mf&event=3', name: 'jmz-blueprint-event-k3x9q2mf-3', width: 1240, height: 820 } ],
+        [ { path: '/map.html?view=event&blueprint=k3x9q2mf&event=3', name: 'jmz-blueprint-event-k3x9q2mf-3', width: 1240, height: 1100 } ],
       ]);
   });
 
@@ -350,7 +350,7 @@ describe('EventsPanel', () =>
       .toStrictEqual([
         [ '1:3', '1:5', '1:6', '1:6', '1:5' ],
         [ 5 ],
-        [ { path: '/map.html?view=event&map=1&event=5', name: 'jmz-event-1-5', width: 1240, height: 820 } ],
+        [ { path: '/map.html?view=event&map=1&event=5', name: 'jmz-event-1-5', width: 1240, height: 1100 } ],
       ]);
   });
 

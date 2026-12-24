@@ -14,6 +14,7 @@ import type {
   EventKindDefinition,
   LiveNotice,
   MapPropertiesSection,
+  MessageSetting,
   ModuleContributions,
   ModuleNotice,
   OnDemandConfig,
@@ -77,6 +78,7 @@ type Contributions = {
   pageConditions: PageCondition[];
   previewKinds: PreviewKindDefinition[];
   commentTags: CommentTagDefinition[];
+  messageSettings: MessageSetting[];
 };
 
 /**
@@ -101,6 +103,7 @@ const noContributions = (): Contributions => ({
   pageConditions: [],
   previewKinds: [],
   commentTags: [],
+  messageSettings: [],
 });
 
 /**
@@ -586,6 +589,16 @@ class PluginModuleRegistry
   }
 
   /**
+   * Lists the settings the active modules add to every Show Text command, in the order they added them; empty while none
+   * adds one, when Show Text offers its own settings alone.
+   * @returns {readonly MessageSetting[]} The settings.
+   */
+  messageSettings(): readonly MessageSetting[]
+  {
+    return this.#contributions.messageSettings;
+  }
+
+  /**
    * Builds the contribution sink one module registers through, which holds it to its own id prefix.
    * @param {PluginModule} pluginModule The module.
    * @returns {ModuleContributions} The sink.
@@ -688,6 +701,11 @@ class PluginModuleRegistry
       {
         requirePrefix(tag.id, 'comment tags');
         this.#contributions.commentTags.push(tag);
+      },
+      messageSetting: setting =>
+      {
+        requirePrefix(setting.id, 'message settings');
+        this.#contributions.messageSettings.push(setting);
       },
     };
   }

@@ -1,12 +1,14 @@
-import { TextureSource, type Container, type Sprite } from 'pixi.js';
+import { TextureSource, type Container, type Sprite, type Text } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { createEventPage, createMapEvent } from '../../../../src/mapEditor/core/model/eventModel.ts';
 import { MapDocument } from '../../../../src/mapEditor/core/model/MapDocument.ts';
 import type { RmmzMapEvent } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
 import type { PageShown, ShownPageReader } from '../../../../src/mapEditor/core/pageRule/ShownPages.ts';
 import type { FootprintReader, TextureImage } from '../../../../src/mapEditor/core/renderer/MapRenderer.ts';
+import type { PlayerStart } from '../../../../src/mapEditor/core/system/playerStart.ts';
 import { EventLayer, FADED_ALPHA, type AlphaReader } from '../../../../src/mapEditor/render/scene/EventLayer.ts';
 import { GHOST_ALPHA } from '../../../../src/mapEditor/render/scene/GhostTiles.ts';
+import { START_BADGE_TEXT } from '../../../../src/mapEditor/render/scene/startBadge.ts';
 import { buildMapJson } from '../../support/fixtures.ts';
 
 /*
@@ -985,6 +987,300 @@ describe('EventLayer', () =>
       // Assert.
       expect([ layer.footprintCount, layer.footprintOf(1) ])
         .toStrictEqual([ 0, null ]);
+    });
+  });
+
+  describe('start', () =>
+  {
+    /*
+     * On the map a new game starts on, the start's mark shows the party's leader standing on the start tile the way the
+     * engine stands the player: facing down, still, its feet where a character's go. A badge saying so sits over its
+     * head, and the whole mark is a group of its own over the markers. A leader whose sheet is still loading shows
+     * nothing until the sheet lands, so the mark never flickers from a badge to a leader. A leader whose sheet turns out
+     * missing, like a party with nobody in it, shows the badge alone, on the tile's middle. Any other map shows nothing,
+     * and the mark follows the map shown when another replaces it. The badge keeps a size that can be read zoomed out,
+     * as the markers do. The mark is the editor's own: no click picks it, nothing counts it among the events or their
+     * markers, and it goes with the layer.
+     */
+    const ATLAS = new TextureSource({ width: 512, height: 512 });
+
+    /**
+     * The scale the badge draws at, at its own size: a marker's.
+     */
+    const OWN_SIZE = 40 / 112;
+
+    /**
+     * A normal sheet of eight characters, each frame 48 by 48.
+     */
+    const ACTOR_SHEET = { width: 576, height: 384 };
+
+    /**
+     * Where a new game starts in these tests: map 1, on 1, 2, led by the third character on the actors' sheet.
+     */
+    const START: PlayerStart = { mapId: 1, x: 1, y: 2, characterName: 'Actor1', characterIndex: 2 };
+
+    /**
+     * The same start with nobody in the party to lead it.
+     */
+    const NO_LEADER: PlayerStart = { ...START, characterName: '' };
+
+    /**
+     * Builds a character event, priority with characters.
+     * @param {number} id The event id.
+     * @param {number} x The column.
+     * @param {number} y The row.
+     * @param {string} characterName The sheet.
+     * @returns {RmmzMapEvent} The event.
+     */
+    const characterEvent = (id: number, x: number, y: number, characterName: string): RmmzMapEvent =>
+    {
+      const event = createMapEvent(id, x, y);
+      event.pages[0].image = { ...event.pages[0].image, characterName, characterIndex: 0, tileId: 0 };
+      event.pages[0].priorityType = 1;
+      return event;
+    };
+
+    /**
+     * Builds an empty 4x4 map, holding the events given.
+     * @param {string} key The map's document key, such as "map:1".
+     * @param {RmmzMapEvent[]} events The events, ids 1 up in order.
+     * @returns {MapDocument} The map.
+     */
+    const mapOf = (key: `map:${number}`, events: RmmzMapEvent[]): MapDocument =>
+    {
+      const json = buildMapJson();
+      json.width = 4;
+      json.height = 4;
+      json.data = new Array<number>(4 * 4 * 6).fill(0);
+      json.events = [ null, ...events ];
+      return MapDocument.fromJson(key, json);
+    };
+
+    /**
+     * Builds a layer showing a map, with a marker atlas, whose character sheets load on a later turn: the actors' sheet
+     * and the people's, each a normal sheet, with every other sheet missing.
+     * @param {RmmzMapEvent[]} events The map's events.
+     * @param {Record<string, Promise<TextureImage | null>>} late Sheets that land only when the test lets them.
+     * @returns {EventLayer} The layer.
+     */
+    const startLayer = (events: RmmzMapEvent[] = [], late: Record<string, Promise<TextureImage | null>> = {}): EventLayer =>
+    {
+      const characters: Record<string, object> = { Actor1: ACTOR_SHEET, People1: ACTOR_SHEET };
+      const image = async (_folder: string, name: string) => late[name] ?? (characters[name] ?? null) as TextureImage | null;
+      const sheets = [ null, null, null, null, null, new TextureSource({ width: 768, height: 768 }), null, null, null ];
+      const layer = new EventLayer(() => undefined);
+      layer.setContext({ document: mapOf('map:1', events), flags: [], sheets, images: { image }, tileSize: 48, markerAtlas: () => ATLAS });
+      return layer;
+    };
+
+    /**
+     * Waits a turn, for the sheets asked for to land.
+     * @returns {Promise<void>} Settles on the next turn.
+     */
+    const nextTurn = (): Promise<void> => new Promise(resolve =>
+    {
+      setTimeout(resolve, 0);
+    });
+
+    /**
+     * Reads the leader in the start's mark: where it stands, and the frame of the sheet its sprite is cut from.
+     * @param {EventLayer} layer The layer.
+     * @returns {number[][]} Its feet, then the frame's place and size.
+     */
+    const leaderOf = (layer: EventLayer): number[][] =>
+    {
+      const [ leader ] = layer.start.children;
+      const { frame } = (leader.children[0] as Sprite).texture;
+      return [ [ leader.x, leader.y ], [ frame.x, frame.y, frame.width, frame.height ] ];
+    };
+
+    /**
+     * Reads the badge in the start's mark: where its foot stands, its size against a marker's, and what it says.
+     * @param {EventLayer} layer The layer.
+     * @returns {(number[] | number | string)[]} Its foot, its size, and its words.
+     */
+    const badgeOf = (layer: EventLayer): (number[] | number | string)[] =>
+    {
+      const badge = layer.start.children[layer.start.children.length - 1];
+      const words = badge.children[1] as Text;
+      return [ [ badge.x, badge.y ], Number((badge.scale.x / OWN_SIZE).toFixed(4)), words.text ];
+    };
+
+    it('stands the leader on the start tile as the engine stands the player, facing down and still, under the badge', async () =>
+    {
+      // Arrange: an event drawn from the actors' sheet, so the sheet has landed before the start is read.
+      const layer = startLayer([ characterEvent(1, 3, 3, 'Actor1') ]);
+      await nextTurn();
+
+      // Act.
+      layer.setPlayerStart(START);
+
+      // Assert: feet 6 pixels above the foot of tile 1, 2; the third character's middle frame facing down; the badge 2
+      // pixels over its head.
+      expect([ layer.startMark, leaderOf(layer), badgeOf(layer) ])
+        .toStrictEqual([ 'leader', [ [ 72, 138 ], [ 336, 0, 48, 48 ] ], [ [ 72, 88 ], 1, START_BADGE_TEXT ] ]);
+    });
+
+    it('shows nothing while the leader\'s sheet loads, then the leader once it lands', async () =>
+    {
+      // Arrange: no event draws from the actors' sheet, so the start is what asks for it.
+      const layer = startLayer();
+      layer.setPlayerStart(START);
+      const whileLoading = [ layer.startMark, layer.start.children.length ];
+
+      // Act.
+      await nextTurn();
+
+      // Assert.
+      expect([ whileLoading, layer.startMark, leaderOf(layer)[0] ])
+        .toStrictEqual([ [ 'none', 0 ], 'leader', [ 72, 138 ] ]);
+    });
+
+    it('shows the badge alone on the tile\'s middle once the leader\'s sheet turns out missing', async () =>
+    {
+      // Arrange: a leader drawn from a sheet the project does not have.
+      const layer = startLayer();
+      layer.setPlayerStart({ ...START, characterName: 'Missing' });
+
+      // Act.
+      await nextTurn();
+
+      // Assert.
+      expect([ layer.startMark, layer.start.children.length, badgeOf(layer)[0] ])
+        .toStrictEqual([ 'badge', 1, [ 72, 120 ] ]);
+    });
+
+    it('shows the badge alone on the tile\'s middle at once for a party with nobody to lead it', () =>
+    {
+      // Arrange.
+      const layer = startLayer();
+
+      // Act.
+      layer.setPlayerStart(NO_LEADER);
+
+      // Assert.
+      expect([ layer.startMark, layer.start.children.length, badgeOf(layer) ])
+        .toStrictEqual([ 'badge', 1, [ [ 72, 120 ], 1, START_BADGE_TEXT ] ]);
+    });
+
+    it('shows nothing on a map the game does not start on, even on the same tile', () =>
+    {
+      // Arrange: the layer shows map 1, and nothing is marked before a start is read.
+      const layer = startLayer();
+      const before = layer.startMark;
+
+      // Act: a start on map 2, on the same tile.
+      layer.setPlayerStart({ ...NO_LEADER, mapId: 2 });
+
+      // Assert.
+      expect([ before, layer.startMark, layer.start.children.length ])
+        .toStrictEqual([ 'none', 'none', 0 ]);
+    });
+
+    it('marks the start once the map it starts on is shown, and lets the mark go when another map replaces it', () =>
+    {
+      // Arrange: a start read before the layer shows any map.
+      const layer = new EventLayer(() => undefined);
+      layer.setPlayerStart(NO_LEADER);
+      const beforeAnyMap = layer.startMark;
+      const shown: string[] = [];
+
+      // Act: map 1, where the game starts, then map 2.
+      layer.setContext({ document: mapOf('map:1', []), flags: [], sheets: [], images: null, tileSize: 48 });
+      shown.push(layer.startMark);
+      layer.setContext({ document: mapOf('map:2', []), flags: [], sheets: [], images: null, tileSize: 48 });
+      shown.push(layer.startMark);
+
+      // Assert.
+      expect([ beforeAnyMap, shown, layer.start.children.length ])
+        .toStrictEqual([ 'none', [ 'badge', 'none' ], 0 ]);
+    });
+
+    it('keeps the badge readable zoomed out, as the markers are, built after the zoom or before it', () =>
+    {
+      // Arrange: zoomed to a quarter of the game's scale before any start is marked.
+      const layer = startLayer();
+      layer.setZoom(0.25);
+
+      // Act: the start marked, then zoomed back to the game's own scale.
+      layer.setPlayerStart(NO_LEADER);
+      const [ , builtZoomedOut ] = badgeOf(layer);
+      layer.setZoom(1);
+      const [ , atOwnScale ] = badgeOf(layer);
+
+      // Assert: twice its size at a quarter, its own size at the game's scale.
+      expect([ builtZoomedOut, atOwnScale ])
+        .toStrictEqual([ 2, 1 ]);
+    });
+
+    it('asks for a frame whenever the start is handed over', () =>
+    {
+      // Arrange: a layer counting what it asks for once it shows its map.
+      let asked = 0;
+      const layer = new EventLayer(() =>
+      {
+        asked += 1;
+      });
+      layer.setContext({ document: mapOf('map:1', []), flags: [], sheets: [], images: null, tileSize: 48 });
+      const before = asked;
+
+      // Act.
+      layer.setPlayerStart(NO_LEADER);
+
+      // Assert.
+      expect(asked - before)
+        .toBe(1);
+    });
+
+    it('picks nothing by the start\'s mark, and counts it among neither the events nor their markers', async () =>
+    {
+      // Arrange: the leader standing on 1, 2 of a map with no events.
+      const layer = startLayer();
+      layer.setPlayerStart(START);
+      await nextTurn();
+
+      // Act: the start tile's middle, and the badge over the leader's head.
+      const picked = [ layer.eventAt(72, 120, 1), layer.eventAt(72, 80, 1) ];
+
+      // Assert: the leader is drawn, yet nothing is picked or counted.
+      expect([ layer.startMark, picked, layer.markerCount, layer.spriteCount ])
+        .toStrictEqual([ 'leader', [ null, null ], 0, 0 ]);
+    });
+
+    it('keeps the leader as drawn when another event\'s sheet lands', async () =>
+    {
+      // Arrange: the leader drawn from the landed actors' sheet, while an event's people sheet is still on its way.
+      let land: (image: TextureImage | null) => void = () => undefined;
+      const people = new Promise<TextureImage | null>(resolve =>
+      {
+        land = resolve;
+      });
+      const layer = startLayer([ characterEvent(1, 3, 3, 'Actor1'), characterEvent(2, 0, 0, 'People1') ], { People1: people });
+      await nextTurn();
+      layer.setPlayerStart(START);
+      const [ leader ] = layer.start.children;
+
+      // Act.
+      land(ACTOR_SHEET as TextureImage);
+      await nextTurn();
+
+      // Assert: the people's event is drawn now, and the leader is the very one drawn before.
+      expect([ layer.spriteCount, layer.start.children[0] === leader, leader.destroyed ])
+        .toStrictEqual([ 2, true, false ]);
+    });
+
+    it('lets go of the start\'s mark with the layer', () =>
+    {
+      // Arrange: the badge marking the start.
+      const layer = startLayer();
+      layer.setPlayerStart(NO_LEADER);
+
+      // Act.
+      layer.destroy();
+
+      // Assert.
+      expect([ layer.start.destroyed, layer.startMark ])
+        .toStrictEqual([ true, 'none' ]);
     });
   });
 });

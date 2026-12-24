@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { climateOf, suppressesWeather, weatherDeclarationOf, weatherPresetOf } from '../../../../src/mapEditor/modules/weather/weatherTags.ts';
+import { climateOf, suppressesWeather, weatherDeclarationOf, weatherIntensityOf, weatherPresetOf } from '../../../../src/mapEditor/modules/weather/weatherTags.ts';
 
 /*
  * A map's weather is read from its note exactly as J-Weather reads it on arrival, or the editor would show rain on a map
@@ -10,9 +10,10 @@ import { climateOf, suppressesWeather, weatherDeclarationOf, weatherPresetOf } f
  * the look is then found by that name. The opt-out is J.WEATHER.RegExp.NoWeather through
  * RPGManager#checkForBooleanFromNoteByRegex: the bare tag, any case, on any line. Whether the sky can be seen is read
  * from the same metadata J-Lighting-Time keeps a cave from the clock's tint with, so a map is outdoors, under the sky's
- * weather, exactly when its sky follows the clock. The climate J-Weather-Time reads beside them,
- * J.WEATHER.EXT.TIME.RegExp.Climate, is found exactly as the look is. Every near miss below is a tag the plugin
- * rejects, so the editor must reject it too.
+ * weather, exactly when its sky follows the clock. The strength J.WEATHER.RegExp.WeatherIntensity names is found exactly
+ * as the look is, but only one of the three every look's ladder holds, in any case, and comes back in small letters, as
+ * the plugin hands it on. The climate J-Weather-Time reads beside them, J.WEATHER.EXT.TIME.RegExp.Climate, is found
+ * exactly as the look is. Every near miss below is a tag the plugin rejects, so the editor must reject it too.
  */
 describe('weatherTags', () =>
 {
@@ -105,6 +106,64 @@ describe('weatherTags', () =>
     });
   });
 
+  describe('weatherIntensityOf', () =>
+  {
+    it('reads each of the three strengths, at most one space after the colon, in any case, in small letters', () =>
+    {
+      // Arrange: each strength plainly, one space, the tag in capitals, and the strength in capitals.
+      const notes = [ '<weatherIntensity:light>', '<weatherIntensity: moderate>', '<WEATHERINTENSITY:heavy>', '<weatherIntensity:Heavy>' ];
+
+      // Act.
+      const strengths = notes.map(weatherIntensityOf);
+
+      // Assert.
+      expect(strengths)
+        .toStrictEqual([ 'light', 'moderate', 'heavy', 'heavy' ]);
+    });
+
+    it('rejects every near miss the plugin rejects', () =>
+    {
+      // Arrange: a strength no ladder holds, two spaces, a space before the close, a strength run on, no strength, no
+      // colon, the word misspelled, the look's own tag, and nothing at all.
+      const notes = [
+        '<weatherIntensity:extreme>',
+        '<weatherIntensity:  heavy>',
+        '<weatherIntensity:heavy >',
+        '<weatherIntensity:heavyish>',
+        '<weatherIntensity:>',
+        '<weatherIntensity heavy>',
+        '<weatherIntensities:heavy>',
+        '<weather:heavy>',
+        '',
+      ];
+
+      // Act.
+      const strengths = notes.map(weatherIntensityOf);
+
+      // Assert.
+      expect(strengths)
+        .toStrictEqual(notes.map(() => null));
+    });
+
+    it('finds the tag anywhere on a line, takes the first on a line, and the last line holding one', () =>
+    {
+      // Arrange: a tag among words, two on one line, two on separate lines, and two lines apart with windows breaks.
+      const notes = [
+        'Pouring. <weatherIntensity:heavy> Yes.',
+        '<weatherIntensity:heavy><weatherIntensity:light>',
+        '<weatherIntensity:heavy>\n<weatherIntensity:light>',
+        '<weatherIntensity:light>\r\n<weather:rain>\r\n<weatherIntensity:heavy>',
+      ];
+
+      // Act.
+      const strengths = notes.map(weatherIntensityOf);
+
+      // Assert.
+      expect(strengths)
+        .toStrictEqual([ 'heavy', 'heavy', 'light', 'heavy' ]);
+    });
+  });
+
   describe('climateOf', () =>
   {
     it('reads the climate a tag names, at most one space after the colon, whatever the tag\'s case, keeping the name as written', () =>
@@ -167,11 +226,16 @@ describe('weatherTags', () =>
 
   describe('weatherDeclarationOf', () =>
   {
-    it('reads the opt-out, the look, the sky and the climate together, as the plugins read them on arrival', () =>
+    it('reads the opt-out, the look, its strength, the sky and the climate together, as the plugins read them on arrival', () =>
     {
-      // Arrange: a cave naming motes, an outdoor map naming rain and opting out, a misty place answering the sky through
-      // a climate, and a note saying nothing.
-      const notes = [ '<noToneChange>\n<weather:motes>\n', '<weather:rain>\n<noWeather>', '<weather:fog>\n<climate:dreaming>', '' ];
+      // Arrange: a cave naming motes, an outdoor map naming heavy rain and opting out, a misty place answering the sky
+      // through a climate, and a note saying nothing.
+      const notes = [
+        '<noToneChange>\n<weather:motes>\n',
+        '<weather:rain>\n<weatherIntensity:heavy>\n<noWeather>',
+        '<weather:fog>\n<climate:dreaming>',
+        '',
+      ];
 
       // Act.
       const declarations = notes.map(weatherDeclarationOf);
@@ -179,10 +243,10 @@ describe('weatherTags', () =>
       // Assert.
       expect(declarations)
         .toStrictEqual([
-          { suppressed: false, preset: 'motes', hasSky: false, climate: null },
-          { suppressed: true, preset: 'rain', hasSky: true, climate: null },
-          { suppressed: false, preset: 'fog', hasSky: true, climate: 'dreaming' },
-          { suppressed: false, preset: null, hasSky: true, climate: null },
+          { suppressed: false, preset: 'motes', intensity: null, hasSky: false, climate: null },
+          { suppressed: true, preset: 'rain', intensity: 'heavy', hasSky: true, climate: null },
+          { suppressed: false, preset: 'fog', intensity: null, hasSky: true, climate: 'dreaming' },
+          { suppressed: false, preset: null, intensity: null, hasSky: true, climate: null },
         ]);
     });
 

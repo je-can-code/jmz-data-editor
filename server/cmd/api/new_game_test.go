@@ -5,17 +5,18 @@ import (
 	"testing"
 )
 
-// The new-game route owes the map editor the party a new game seats, inside the usual envelope, so the
-// editor can show each event's page as a fresh save would; a file it reads that is not JSON is a 500
-// naming the file. It only reads: nothing may write through it. These run through the real route table.
+// The new-game route owes the map editor the party a new game seats and where it starts, drawn as its
+// leader, inside the usual envelope, so the editor can show each event's page as a fresh save would and
+// mark the start on its map; a file it reads that is not JSON is a 500 naming the file. It only reads:
+// nothing may write through it. These run through the real route table.
 
 // TestNewGameAnswersTheStartingParty covers the answer over the fixture project, given a starting party
-// of two whose second actor has no row.
+// of two whose second actor has no row, and a start on map 3.
 func TestNewGameAnswersTheStartingParty(t *testing.T) {
 	// Arrange.
 	current := newProject(t)
-	writeProjectFile(t, current, "data/System.json", `{"partyMembers":[1,2],"switches":[""]}`)
-	writeProjectFile(t, current, "data/Actors.json", `[null,{"id":1,"name":"Jerald"},null]`)
+	writeProjectFile(t, current, "data/System.json", `{"partyMembers":[1,2],"startMapId":3,"startX":4,"startY":5,"switches":[""]}`)
+	writeProjectFile(t, current, "data/Actors.json", `[null,{"id":1,"name":"Jerald","characterName":"Actor1","characterIndex":2},null]`)
 
 	// Act.
 	response := current.call(t, http.MethodGet, "/api/new-game", "")
@@ -23,7 +24,7 @@ func TestNewGameAnswersTheStartingParty(t *testing.T) {
 	// Assert.
 	assertStatus(t, response, http.StatusOK)
 	answer := readEnvelope(t, response)
-	if string(answer.Data) != `{"party":[1]}` || answer.Path != current.root {
+	if string(answer.Data) != `{"party":[1],"start":{"mapId":3,"x":4,"y":5,"characterName":"Actor1","characterIndex":2}}` || answer.Path != current.root {
 		t.Errorf("answered %s for %s", answer.Data, answer.Path)
 	}
 }

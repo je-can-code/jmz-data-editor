@@ -10,15 +10,20 @@ import { CommandCatalog } from '../../../../src/mapEditor/core/commands/CommandC
 import { CommandEditorRegistry } from '../../../../src/mapEditor/core/commands/CommandEditorRegistry.ts';
 import { registerBuiltInCommands } from '../../../../src/mapEditor/core/commands/builtin/builtInCommands.ts';
 import { PluginHeaderStore } from '../../../../src/mapEditor/core/commands/pluginHeaders/PluginHeaderLibrary.ts';
+import type { CharacterChoice } from '../../../../src/mapEditor/core/commandList/mapEventChoices.ts';
 import { DocumentHub } from '../../../../src/mapEditor/core/history/DocumentHub.ts';
 import { eventHistoryKey } from '../../../../src/mapEditor/core/history/historyKeys.ts';
 import type { RmmzEventCommand, RmmzMap } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
+import { PluginModuleRegistry } from '../../../../src/mapEditor/core/modules/PluginModuleRegistry.ts';
+import { bubblesModule } from '../../../../src/mapEditor/modules/bubbles/bubblesModule.ts';
 import type { MapEditorServices } from '../../../../src/mapEditor/services/MapEditorServices.ts';
 import { MapEditorServicesProvider } from '../../../../src/mapEditor/services/MapEditorServicesContext.tsx';
+import type { HandBuiltEditorEnvironment } from '../../../../src/mapEditor/views/commandEditors/editorEnvironment.tsx';
 import { registerHandBuiltEditors } from '../../../../src/mapEditor/views/commandEditors/registerHandBuiltEditors.tsx';
 import { TYPING_PAUSE_MS } from '../../../../src/mapEditor/views/commandEditors/TypingBurst.ts';
 import { CommandList } from '../../../../src/mapEditor/views/commandList/CommandList.tsx';
-import { SoundPlayerContext, type SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
+import { MapEventsContext, SoundPlayerContext, type SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
+import type { PluginsJsEntry } from '../../../../src/services/plugins/PluginsJsReader.ts';
 import { cmd } from '../../support/commandFixtures.ts';
 import { buildMapJson } from '../../support/fixtures.ts';
 
@@ -27,6 +32,12 @@ import { buildMapJson } from '../../support/fixtures.ts';
  * never one per key, so one undo takes back what was typed rather than its last letter. A burst ends when the typing
  * pauses, or when the author leaves the box, as clicking anywhere else does; the next key then starts a step of its own.
  * Each case runs the real command list over a real history, with the hand-built editors registered as the app does.
+ *
+ * While J-Message-Bubbles is on, Show Text offers who the message floats over under the window's place, from the
+ * moment the plugin switches on: the player, the event running the message, every actor by name and every event of the
+ * map the list is on. A pick lands in the history as one step, written into the text as the code the game reads, which
+ * the text box then shows, and words typed before the pick survive it. The preview names who the code floats the
+ * message over; without the plugin there is no picker, and the preview words the code itself.
  */
 describe('ShowTextEditor', () =>
 {
@@ -46,20 +57,60 @@ describe('ShowTextEditor', () =>
   });
 
   /**
-   * Renders the list holding one message, "Hello", over a real hub, opens the message's editor, and holds the clock.
+   * The project's actors, as the editors' pickers are offered them.
+   */
+  const ACTORS = [ { id: 1, name: 'Jerald' }, { id: 2, name: 'Rupert' } ];
+
+  /**
+   * J-Message-Bubbles as Chef Adventure lists it, enabled.
+   */
+  const BUBBLES_ENABLED: PluginsJsEntry = { name: 'j/message/ext/J-Message-Bubbles', status: true, description: '', parameters: {} };
+
+  /**
+   * What a message is opened with: its one line, the window's plugin modules if it has any, and the events of the map
+   * its list is on, or null for a list on no map.
+   */
+  type MessageSetup = {
+    readonly line?: string;
+    readonly modules?: PluginModuleRegistry;
+    readonly events?: readonly CharacterChoice[] | null;
+  };
+
+  /**
+   * The window's plugin modules with J-Message-Bubbles on.
+   * @returns {PluginModuleRegistry} The modules.
+   */
+  const bubblesOn = (): PluginModuleRegistry =>
+  {
+    const modules = new PluginModuleRegistry(new CommandCatalog());
+    modules.activate([ bubblesModule ], [ BUBBLES_ENABLED ]);
+    return modules;
+  };
+
+  /**
+   * Renders the list holding one message, "Hello" unless given another line, over a real hub, opens the message's
+   * editor, and holds the clock.
+   * @param {MessageSetup} setup The message's line, the window's modules and the map's events.
    * @returns {Promise<{ hub: DocumentHub, text: HTMLElement }>} The hub and the message's text box.
    */
-  const openMessage = async () =>
+  const openMessage = async (setup: MessageSetup = {}) =>
   {
+    const { line = 'Hello', modules, events = null } = setup;
     const map: RmmzMap = buildMapJson();
-    const list: RmmzEventCommand[] = [ cmd(101, 0, [ '', 0, 0, 2, 'Harold' ]), cmd(401, 0, [ 'Hello' ]), cmd(0, 0) ];
+    const list: RmmzEventCommand[] = [ cmd(101, 0, [ '', 0, 0, 2, 'Harold' ]), cmd(401, 0, [ line ]), cmd(0, 0) ];
     (map.events[1] as NonNullable<RmmzMap['events'][number]>).pages[0].list = list;
     const hub = new DocumentHub({ clientId: 'window-a' });
     hub.adopt('map:1', map as never);
     const catalog = new CommandCatalog();
     registerBuiltInCommands(catalog);
     const commandEditors = new CommandEditorRegistry();
-    registerHandBuiltEditors(commandEditors, { api: null, headers: new PluginHeaderStore() });
+    const environment: HandBuiltEditorEnvironment = {
+      api: null,
+      headers: new PluginHeaderStore(),
+      names: kind => (kind === 'actor' ? ACTORS : []),
+      modules,
+    };
+    registerHandBuiltEditors(commandEditors, environment);
     const services = {
       hub,
       catalog,
@@ -72,7 +123,9 @@ describe('ShowTextEditor', () =>
     render(
       <MapEditorServicesProvider services={services}>
         <SoundPlayerContext.Provider value={vi.fn<SoundPlayer>()}>
-          <CommandList documentKey={'map:1'} path={PATH} histories={[ HISTORY ]} label={'Page 1'}/>
+          <MapEventsContext.Provider value={events}>
+            <CommandList documentKey={'map:1'} path={PATH} histories={[ HISTORY ]} label={'Page 1'}/>
+          </MapEventsContext.Provider>
         </SoundPlayerContext.Provider>
       </MapEditorServicesProvider>
     );
@@ -200,5 +253,95 @@ describe('ShowTextEditor', () =>
     // Assert.
     expect([ historyOf(hub), (hub.document('map:1').valueAt([ ...PATH, 0, 'parameters', 4 ])) ])
       .toStrictEqual([ [ 'Edit Show Text' ], 'Harold the' ]);
+  });
+
+  describe('floating the message over someone', () =>
+  {
+    /**
+     * Reads the text the message preview draws, its chips' words included.
+     * @returns {string | null} The preview's text.
+     */
+    const previewText = (): string | null => screen.getByLabelText('Message preview').textContent;
+
+    /**
+     * Opens the picker's list.
+     */
+    const openPicker = (): void =>
+    {
+      fireEvent.mouseDown(screen.getByLabelText('Bubble over'));
+    };
+
+    it('offers no picker in a window without plugin modules, and the preview words the code itself', async () =>
+    {
+      // Arrange: nothing beyond a message floating over Jerald.
+
+      // Act.
+      await openMessage({ line: '\\pop[a1]Hello' });
+
+      // Assert.
+      expect([ screen.queryByLabelText('Bubble over'), previewText() ])
+        .toStrictEqual([ null, 'Bubble over a1Hello' ]);
+    });
+
+    it('offers the picker as soon as J-Message-Bubbles switches on, showing who the message floats over and naming them in the preview', async () =>
+    {
+      // Arrange: the window's modules, J-Message-Bubbles not yet on.
+      const modules = new PluginModuleRegistry(new CommandCatalog());
+      await openMessage({ line: '\\pop[a1]Hello', modules });
+      const before = screen.queryByLabelText('Bubble over');
+
+      // Act.
+      act(() =>
+      {
+        modules.activate([ bubblesModule ], [ BUBBLES_ENABLED ]);
+      });
+
+      // Assert.
+      expect([ before, (screen.getByLabelText('Bubble over') as HTMLInputElement).value, previewText() ])
+        .toStrictEqual([ null, 'Jerald', 'Bubble over JeraldHello' ]);
+    });
+
+    it('writes who is picked into the message as one step, which the text box then shows', async () =>
+    {
+      // Arrange.
+      const { hub } = await openMessage({ line: '\\pop[a1]Hello', modules: bubblesOn() });
+      openPicker();
+
+      // Act.
+      fireEvent.click(screen.getByRole('option', { name: 'Rupert' }));
+
+      // Assert.
+      expect([ linesOf(hub), historyOf(hub), (screen.getByLabelText('Text') as HTMLTextAreaElement).value ])
+        .toStrictEqual([ [ '\\pop[a2]Hello' ], [ 'Edit Show Text' ], '\\pop[a2]Hello' ]);
+    });
+
+    it('keeps the words typed before a pick, the box left first as clicking the picker leaves it', async () =>
+    {
+      // Arrange: " there" typed and not yet handed on, then the box left.
+      const { hub, text } = await openMessage({ modules: bubblesOn() });
+      typeKeys(text, [ 'Hello ', 'Hello t', 'Hello there' ]);
+      fireEvent.blur(text);
+      openPicker();
+
+      // Act.
+      fireEvent.click(screen.getByRole('option', { name: 'Player' }));
+
+      // Assert: the typing and the pick are a step each, and the words typed sit beside the code.
+      expect([ linesOf(hub), historyOf(hub).length, (screen.getByLabelText('Text') as HTMLTextAreaElement).value ])
+        .toStrictEqual([ [ '\\pop[player]Hello there' ], 2, '\\pop[player]Hello there' ]);
+    });
+
+    it('offers the events of the map the message\'s list is on, after the actors', async () =>
+    {
+      // Arrange.
+      await openMessage({ modules: bubblesOn(), events: [ { id: 3, label: '003 (02,00) - Gate Guard' } ] });
+
+      // Act.
+      openPicker();
+
+      // Assert.
+      expect(screen.getAllByRole('option').map(option => option.textContent))
+        .toStrictEqual([ 'No bubble', 'Player', 'This Event', 'Jerald', 'Rupert', '003 (02,00) - Gate Guard' ]);
+    });
   });
 });

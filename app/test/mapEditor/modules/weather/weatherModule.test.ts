@@ -209,7 +209,7 @@ describe('weatherModule', () =>
     // Assert: the section hands the views the config to ask for, and nothing has asked yet; with no sky driven, it offers
     // no sky setting.
     expect([ section.id, section.title, labels, section.config === held.config, held.asked() ])
-      .toStrictEqual([ 'weather.settings', 'Weather', [ 'Look', 'No weather' ], true, 0 ]);
+      .toStrictEqual([ 'weather.settings', 'Weather', [ 'Look', 'Intensity', 'No weather' ], true, 0 ]);
   });
 
   it('offers a map\'s sky once in Map Properties while any plugin reading it is on, and nowhere while none is', () =>
@@ -247,11 +247,11 @@ describe('weatherModule', () =>
     // Assert.
     expect(sections)
       .toStrictEqual([
-        [ [ 'Lighting', [ 'Darkness', 'Sky follows the clock and the weather' ] ], [ 'Weather', [ 'Look', 'No weather' ] ] ],
-        [ [ 'Weather', [ 'Look', 'No weather', 'Sky follows the weather' ] ] ],
-        [ [ 'Lighting', [ 'Darkness' ] ], [ 'Weather', [ 'Look', 'No weather' ] ] ],
-        [ [ 'Weather', [ 'Look', 'No weather' ] ] ],
-        [ [ 'Weather', [ 'Look', 'No weather' ] ] ],
+        [ [ 'Lighting', [ 'Darkness', 'Sky follows the clock and the weather' ] ], [ 'Weather', [ 'Look', 'Intensity', 'No weather' ] ] ],
+        [ [ 'Weather', [ 'Look', 'Intensity', 'No weather', 'Sky follows the weather' ] ] ],
+        [ [ 'Lighting', [ 'Darkness' ] ], [ 'Weather', [ 'Look', 'Intensity', 'No weather' ] ] ],
+        [ [ 'Weather', [ 'Look', 'Intensity', 'No weather' ] ] ],
+        [ [ 'Weather', [ 'Look', 'Intensity', 'No weather' ] ] ],
         [ [ 'Lighting', [ 'Darkness', 'Sky follows the clock' ] ] ],
         [ [ 'Lighting', [ 'Darkness' ] ] ],
         [ [ 'Lighting', [ 'Darkness' ] ] ],

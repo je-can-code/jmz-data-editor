@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Chip, Divider, Stack, Typography } from '@mui/material';
 import { linkGateFor } from '../core/blueprints/blueprintPlacement.ts';
 import { BLUEPRINTS_DOCUMENT } from '../core/blueprints/blueprints.ts';
+import { selectionStatus } from '../core/commandList/mapEventChoices.ts';
 import { footprintReaderFor } from '../core/eventKinds/eventFootprints.ts';
 import { markerSymbolFor } from '../core/eventKinds/eventMarkers.ts';
 import { EventSelection } from '../core/events/EventSelection.ts';
 import { isBlueprintMapId, mapDocumentKey } from '../core/model/documentKeys.ts';
+import { PLAY_HERE_NOTICES } from '../core/playtest/playNotices.ts';
 import type { MapDocument } from '../core/model/MapDocument.ts';
 import type { RmmzEventPage, RmmzMapEvent } from '../core/model/rmmzTypes.ts';
 import type { ModuleNotice } from '../core/modules/PluginModule.ts';
@@ -20,10 +22,12 @@ import type { WindowPaint } from '../core/tools/WindowPaint.ts';
 import { MAP_VIEW_ATTRIBUTE } from '../core/workspace/mapKeys.ts';
 import { EventMenu } from '../events/EventMenu.tsx';
 import { MapEventTools, type EventMenuRequest, type EventNoticeSeverity, type EventToolsRenderer } from '../events/MapEventTools.ts';
+import type { MapEditorServices } from '../services/MapEditorServices.ts';
 import { useMapEditorServices } from '../services/MapEditorServicesContext.tsx';
 import { MapStampTools } from '../stamps/MapStampTools.ts';
 import { documentName, heldTreeName } from '../views/documentLabels.ts';
 import { openEventWindow, openSwitchesVariablesWindow } from '../views/mapEditorViews.ts';
+import { usePlayAsking, useShellRelayed } from '../views/PlayAsking.tsx';
 import { useTransferPlacer } from '../views/transferPairs/useTransferPlacer.tsx';
 import { ClockChip } from './ClockChip.tsx';
 import type { DrawState } from './ContextKeeper.ts';
@@ -421,6 +425,10 @@ const MapView = (props: MapViewProps) =>
     // change to it draws again only the events whose pages read what changed.
     renderer.setPreview(services.preview.preview());
     stops.push(services.preview.subscribe(() => renderer.setPreview(services.preview.preview())));
+
+    // where a new game starts is marked on the map it starts on, and moves with it, whichever window or app moved it.
+    renderer.setPlayerStart(services.playerStart.start());
+    stops.push(services.playerStart.subscribe(() => renderer.setPlayerStart(services.playerStart.start())));
     stops.push(renderer.onCameraChange((camera: Camera) =>
     {
       setStatus(current => (current.zoom === camera.zoom ? current : { ...current, zoom: camera.zoom }));
@@ -682,6 +690,9 @@ const MapView = (props: MapViewProps) =>
     }
   };
 
+  // the ground's offers to start the game on a tile, and the question a play over unsaved edits asks.
+  const startOffers = useStartOffers(services, mapId, (text, severity) => notifyRef.current(text, severity));
+
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, px: 1, py: 0.5, borderBottom: 1, borderColor: 'divider' }}>
@@ -738,9 +749,7 @@ const MapView = (props: MapViewProps) =>
         <Typography variant={'caption'} color={'text.secondary'}>
           {status.cell === null ? '' : `${status.cell.x}, ${status.cell.y}`}
         </Typography>
-        <Typography variant={'caption'} color={'text.secondary'} data-testid={'map-selection-count'}>
-          {selectedLabel(selected.mapId === mapId ? selected.eventIds.length : 0)}
-        </Typography>
+        <SelectionStatus map={openMap} eventIds={selected.mapId === mapId ? selected.eventIds : NO_EVENT_IDS}/>
         <Typography variant={'caption'} color={status.problem === null ? 'text.secondary' : 'error'} sx={{ flex: 1 }}>
           {status.problem ?? status.note}
         </Typography>
@@ -755,27 +764,105 @@ const MapView = (props: MapViewProps) =>
         stampTools={stampToolsRef.current}
         onClose={() => setMenu(null)}
         onNewTransfer={placer.open}
+        onSetStart={startOffers.onSetStart}
+        onPlayHere={startOffers.onPlayHere}
       />
       {placer.dialog}
+      {startOffers.question}
     </Box>
   );
 };
 
 /**
- * Words how many events are selected on the map, for the status line.
- * @param {number} count How many.
- * @returns {string} The words, or nothing with none selected.
+ * What the ground's menu offers about starting the game on a tile, each left out where it cannot be done, and the
+ * question a play over unsaved edits asks, drawn once by the view.
  */
-const selectedLabel = (count: number): string =>
-{
-  if (count === 0)
-  {
-    return '';
-  }
+type StartOffers = {
+  readonly onSetStart?: (cell: MapCell) => void;
+  readonly onPlayHere?: (cell: MapCell) => void;
+  readonly question: React.JSX.Element;
+};
 
-  return count === 1
-    ? '1 event selected'
-    : `${count} events selected`;
+/**
+ * Offers the ground's two ways to start the game on a tile: making it where a new game starts, which writes the
+ * project's start, and playing from it, which tells the game alone and leaves the project's start where it is. Each says
+ * what became of it. A blueprint is no map a game can start on, so neither is offered on one; only the NW.js shell can
+ * start a game, so a play is offered once the shell has answered; and a play over unsaved edits asks first, as the bar's
+ * Play does. A window with no server draws no map to open a menu on.
+ * @param {MapEditorServices} services The window's services.
+ * @param {number} mapId The map shown.
+ * @param {(text: string, severity: EventNoticeSeverity) => void} notify Where the view's notices go.
+ * @returns {StartOffers} The offers, and the question.
+ */
+const useStartOffers = (
+  services: MapEditorServices,
+  mapId: number,
+  notify: (text: string, severity: EventNoticeSeverity) => void,
+): StartOffers =>
+{
+  const relayed = useShellRelayed(services.shell);
+  const { choose, question } = usePlayAsking(services.hub);
+  const startsHere = isBlueprintMapId(mapId) === false;
+
+  /**
+   * Makes a tile where a new game starts, saying what became of it. A refusal is told in a designer's words alone: the
+   * server's own reason names the file and its fields, which mean nothing in the map's status line.
+   * @param {MapCell} cell The tile.
+   */
+  const setStartAt = (cell: MapCell) =>
+  {
+    services.setPlayerStart({ mapId, x: cell.x, y: cell.y })
+      .then(() => notify('A new game starts here now.', 'info'))
+      .catch(() => notify('The start wasn\'t moved: the game\'s settings couldn\'t be saved.', 'error'));
+  };
+
+  /**
+   * Plays the project with a new game that begins on a tile, asking first while edits are not yet saved, and says what
+   * became of it.
+   * @param {MapCell} cell The tile.
+   */
+  const playFrom = (cell: MapCell) =>
+  {
+    const start = { mapId, x: cell.x, y: cell.y };
+    choose(async () =>
+    {
+      const result = await services.shell.playFrom(start);
+      const { text, severity } = PLAY_HERE_NOTICES[result];
+      notify(text, severity);
+    });
+  };
+
+  return {
+    onSetStart: startsHere ? setStartAt : undefined,
+    onPlayHere: startsHere && relayed ? playFrom : undefined,
+    question,
+  };
+};
+
+/**
+ * No events, for a selection on another map: one list, so the status line is handed the same empty list each time.
+ */
+const NO_EVENT_IDS: readonly number[] = [];
+
+/**
+ * The status line's word on the selection: the one event selected by its id, tile and name, as the pickers name it, or
+ * how many are selected. It follows the map, so an event renamed or moved anywhere reads as it stands at once.
+ * @param {{ map: MapDocument | null, eventIds: readonly number[] }} props The open map, or null while it opens, and the
+ * events selected on it.
+ * @returns {React.JSX.Element} The words.
+ */
+const SelectionStatus = (props: { map: MapDocument | null; eventIds: readonly number[] }) =>
+{
+  const { map, eventIds } = props;
+
+  // a map still opening has no changes to follow.
+  const subscribe = useCallback((listener: () => void) => (map === null ? () => undefined : map.subscribe(listener)), [ map ]);
+  useSyncExternalStore(subscribe, () => (map === null ? 0 : map.revision));
+  return (
+    <Typography variant={'caption'} color={'text.secondary'} data-testid={'map-selection-count'}>
+      {selectionStatus(map, eventIds)}
+    </Typography>
+  );
 };
 
 /**

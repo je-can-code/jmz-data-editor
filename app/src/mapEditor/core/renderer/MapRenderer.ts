@@ -4,6 +4,7 @@ import type { EventArea } from '../events/eventAreas.ts';
 import type { MapDocument } from '../model/MapDocument.ts';
 import type { RmmzEventImage, RmmzEventPage, RmmzMapEvent, RmmzTileset } from '../model/rmmzTypes.ts';
 import type { PassabilityRule } from '../modules/PluginModule.ts';
+import type { PlayerStart } from '../system/playerStart.ts';
 import type { Camera, MapCell, ScreenPoint } from './camera.ts';
 import type { FrameTimings } from './FrameTimeRecorder.ts';
 
@@ -395,6 +396,15 @@ interface MapRenderer
    * @param {FootprintReader} read Finds an event's footprint.
    */
   setEventFootprints(read: FootprintReader): void;
+
+  /**
+   * Marks where a new game starts, on the map it starts on: the party's leader standing on the tile, facing down, with a
+   * small badge saying so, or the badge alone for a party with no leader to draw. It shows with the events' markers, and
+   * like them it is the editor's own, never part of what the game draws; a click never picks it. On any other map it
+   * marks nothing.
+   * @param {PlayerStart} start The start, as last read.
+   */
+  setPlayerStart(start: PlayerStart): void;
 
   /**
    * Listens for right clicks that did not move, which open the context menu.

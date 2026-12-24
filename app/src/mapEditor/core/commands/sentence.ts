@@ -4,8 +4,8 @@ import type { CommandCatalogEntry, CommandField, CommandFieldKind, SentenceParts
 import { readFieldValue } from './fieldValues.ts';
 
 /**
- * Names database rows for sentences: a switch's name, an actor's name. The event window builds one from
- * {@code System.json} and the database; without one, ids read as numbers.
+ * Names database rows for sentences: a switch's name, an actor's name, and in a list on a map, that map's events. The
+ * event window builds one from {@code System.json}, the database and the map; without one, ids read as numbers.
  */
 type NameLookup = (kind: CommandFieldKind, id: number) => string | null;
 
@@ -50,34 +50,40 @@ const asNumber = (value: JsonValue | undefined): number | null =>
 
 /**
  * Names a character the way commands address one: below zero the player, zero the event running the command, and
- * anything above an event of the map by id.
+ * anything above an event of the map, by the label the lookup gives it when the list knows its map, or by id.
  * @param {number} id The character id.
- * @returns {string} Such as "Player", "This Event" or "Event #5".
+ * @param {NameLookup} names Names the map's events, in a list on a map.
+ * @returns {string} Such as "Player", "This Event", "005 (03,04) - partner" or "Event #5".
  */
-const characterName = (id: number): string =>
+const characterName = (id: number, names: NameLookup): string =>
 {
   if (id < 0)
   {
     return 'Player';
   }
 
-  return id === 0
-    ? 'This Event'
-    : `Event #${id}`;
+  if (id === 0)
+  {
+    return 'This Event';
+  }
+
+  // a list on no map, as a common event's is, knows no event by name, so it names one by id.
+  return names('event', id) ?? `Event #${id}`;
 };
 
 /**
  * Writes the value of a field whose kind reads in its own way: a character, a tone or color, a sound.
  * @param {CommandField} field The field.
  * @param {JsonValue | undefined} value Its value.
+ * @param {NameLookup} names Names the map's events, for a character.
  * @returns {string | null} The text, or null when the kind has no way of its own.
  */
-const formatKindValue = (field: CommandField, value: JsonValue | undefined): string | null =>
+const formatKindValue = (field: CommandField, value: JsonValue | undefined, names: NameLookup): string | null =>
 {
   // a character reads as who it is: the player, the event running the command, or another event.
   if (field.kind === 'event' && typeof value === 'number')
   {
-    return characterName(value);
+    return characterName(value, names);
   }
 
   // a tone or a color reads as its channels.
@@ -126,7 +132,7 @@ const formatValue = (field: CommandField, value: JsonValue | undefined, names: N
       : `${number} ${name}`;
   }
 
-  const kindText = formatKindValue(field, value);
+  const kindText = formatKindValue(field, value, names);
   if (kindText !== null)
   {
     return kindText;

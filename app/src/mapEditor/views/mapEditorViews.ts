@@ -19,6 +19,14 @@ type MapEditorView =
 const APP_TITLE = 'jmz-map-editor';
 
 /**
+ * The size an event's window opens at: wide enough for a page's settings beside its commands, and tall enough to show
+ * the whole column of a page's settings, conditions through priority and trigger, with a character's picture in its
+ * graphic and a little room to spare. A kind's own section, such as a battler's, runs on below them past what a screen
+ * holds, and scrolls. On a screen too short for it, the window opens as tall as the screen allows (see WindowShell).
+ */
+const EVENT_WINDOW_SIZE = { width: 1240, height: 1100 } as const;
+
+/**
  * Reads a query value as a positive whole number.
  * @param {string | null} value The value.
  * @returns {number | null} The number, or null when it is not one.
@@ -135,9 +143,9 @@ const titleFor = (view: MapEditorView): string =>
 };
 
 /**
- * Builds an event window's title once its event has arrived: the event's name, then its map's, so a row of event
+ * Builds an event window's title once its event has arrived: the event, then its map's name, so a row of event
  * windows reads as the events they edit.
- * @param {string} eventName The event's name.
+ * @param {string} eventName The event as the pickers name it, its id and tile before its name.
  * @param {string} mapName The map's name.
  * @returns {string} The title.
  */
@@ -148,8 +156,8 @@ const eventWindowTitle = (eventName: string, mapName: string): string =>
 
 /**
  * Opens an event's full editor in its own window, or brings forward the window already editing it: what a
- * double-click on an event does. It opens wide enough for a page's settings beside its commands. An event of a blueprint
- * opened as a map opens the same way, its window named for the blueprint.
+ * double-click on an event does. It opens large enough to show a page's settings whole beside its commands (see
+ * EVENT_WINDOW_SIZE). An event of a blueprint opened as a map opens the same way, its window named for the blueprint.
  * @param {WindowShell} shell The page's window shell.
  * @param {number} mapId The map the event is on, or the id a blueprint opened as a map takes.
  * @param {number} eventId The event id.
@@ -160,7 +168,7 @@ const openEventWindow = (shell: WindowShell, mapId: number, eventId: number): Wi
   const view: MapEditorView = { kind: 'event', mapId, eventId };
   const blueprintId = blueprintIdOfMap(mapId);
   const name = blueprintId === null ? `jmz-event-${mapId}-${eventId}` : `jmz-blueprint-event-${blueprintId}-${eventId}`;
-  return shell.open({ path: mapEditorPath(view), name, width: 1240, height: 820 });
+  return shell.open({ path: mapEditorPath(view), name, ...EVENT_WINDOW_SIZE });
 };
 
 /**

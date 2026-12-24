@@ -121,23 +121,23 @@ const drivesSky = (context: ModuleContext): boolean =>
  * the game draws it, its particles moved exactly as the plugin moves them and drawn with the project's own pictures,
  * sizes, colours, strengths and blends from config.weather.json. It sits where the game draws its weather, coloured by
  * the screen's tone and beneath the lighting's dark, and the view's Weather switch shows and hides it. A map opting out,
- * or naming no look, draws nothing, as it does in the game with nothing driving a sky; a look the map names runs at its
- * middle strength until something drives one.
+ * or naming no look, draws nothing, as it does in the game with nothing driving a sky; a look the map names runs at the
+ * strength it names, or at its middle one.
  *
  * While J-Weather-Time is on too, with J-TIME, it drives a sky, which the module offers the map views beside the clock:
  * the author picks its condition and strength, since a new game's forecast is random, so none shows until one is picked.
- * Every outdoor map naming no look then shows the face the condition wears at the clock's hour and season, and every
- * outdoor map naming one runs it at the sky's strength, bent through its climate if it names one; a map under a roof or
- * opting out shows what it showed before. That is J-Weather-Time's whole say in where weather falls: a map is outdoors
- * exactly when its sky follows the clock.
+ * Every outdoor map naming no look then shows the face the condition wears at the clock's hour and season, at the sky's
+ * strength; an outdoor map naming one keeps its own strength, unless it names a climate and no strength, when it answers
+ * the sky through the climate; and a map under a roof or opting out shows what it showed before. That is
+ * J-Weather-Time's whole say in where weather falls: a map is outdoors exactly when its sky follows the clock.
  *
  * Weather costs a map without any nothing: the code that draws is loaded only the first time a map has weather, and the
  * config is read only once something needs it, a map with weather to draw it, a sky picked to work out its face, the
  * sky's picker to list its conditions or Map Properties' Weather section to list the looks, never as the module switches
  * on. A config that then turns out not to serve is said over every map view.
  *
- * Map Properties gains a Weather section: the look the map shows, chosen from those the config lists, and whether it
- * opts out of weather altogether, each written into the map's note in place. While J-Weather-Time drives a sky, J-Weather
+ * Map Properties gains a Weather section: the look the map shows, chosen from those the config lists, how hard it comes
+ * down, and whether it opts out of weather altogether, each written into the map's note in place. While J-Weather-Time drives a sky, J-Weather
  * reads whether a map has one, which the module then says, so the sky setting shows in Map Properties: in this section
  * while no module said so first, and otherwise in that one's, worded for both. With no sky driven, whether a map has one
  * changes nothing J-Weather draws, and the module says nothing of it.

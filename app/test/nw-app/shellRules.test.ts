@@ -33,7 +33,8 @@ const rules = load('../../../nw-app/shellRules.js') as {
   isGameFolder(listing: string[]): boolean;
   cacheDirectory(environment: Record<string, string | undefined>, homeDirectory: string): string;
   playtestProfileDirectory(cacheRoot: string, projectRoot: string): string;
-  playArguments(projectRoot: string, profileDirectory: string): string[];
+  playArguments(projectRoot: string, profileDirectory: string, option: string): string[];
+  playtestOption(start: unknown): string | null;
   playOutcome(exit: { code: number | null; signal: string | null } | null): string;
   playtestSpawnOptions(): { detached: boolean; stdio: string };
   healthProjectRoot(answer: { status: number; body: unknown }): string;
@@ -573,16 +574,86 @@ describe('shellRules', () =>
 
     describe('playArguments', () =>
     {
-      it('puts test straight after the game\'s folder, and the profile after that', () =>
+      it('puts the game\'s options straight after the game\'s folder, and the profile after that', () =>
       {
-        // Arrange: a folder with a space in it, which stays one argument.
+        // Arrange: a folder with a space in it, which stays one argument, and a play from a tile's options.
+        const option = 'test&startMapId=476&startX=17&startY=20';
 
         // Act.
-        const args = rules.playArguments('/games/chef adventure', '/home/maker/.cache/jmz-editor/playtest/9872d390');
+        const args = rules.playArguments('/games/chef adventure', '/home/maker/.cache/jmz-editor/playtest/9872d390', option);
 
         // Assert.
         expect(args)
-          .toStrictEqual([ '/games/chef adventure', 'test', '--user-data-dir=/home/maker/.cache/jmz-editor/playtest/9872d390' ]);
+          .toStrictEqual([
+            '/games/chef adventure',
+            'test&startMapId=476&startX=17&startY=20',
+            '--user-data-dir=/home/maker/.cache/jmz-editor/playtest/9872d390',
+          ]);
+      });
+    });
+
+    describe('playtestOption', () =>
+    {
+      it('gives a plain play exactly test', () =>
+      {
+        // Arrange: no start asked for.
+
+        // Act.
+        const option = rules.playtestOption(undefined);
+
+        // Assert.
+        expect(option)
+          .toBe('test');
+      });
+
+      it('gives a play from a tile test, then the map, column and row a new game starts on', () =>
+      {
+        // Arrange: the lowest start the game takes on two of its three, so 0 is never mistaken for none.
+        const start = { mapId: 476, x: 0, y: 20 };
+
+        // Act.
+        const option = rules.playtestOption(start);
+
+        // Assert.
+        expect(option)
+          .toBe('test&startMapId=476&startX=0&startY=20');
+      });
+
+      it('takes map 1, the first map there is', () =>
+      {
+        // Arrange.
+        const start = { mapId: 1, x: 17, y: 0 };
+
+        // Act.
+        const option = rules.playtestOption(start);
+
+        // Assert.
+        expect(option)
+          .toBe('test&startMapId=1&startX=17&startY=0');
+      });
+
+      it.each([
+        [ 'nothing at all', null ],
+        [ 'a word', 'map 476' ],
+        [ 'no map', { mapId: 0, x: 17, y: 20 } ],
+        [ 'part of a map', { mapId: 4.5, x: 17, y: 20 } ],
+        [ 'a map written as a word', { mapId: '476', x: 17, y: 20 } ],
+        [ 'a column left of the map', { mapId: 476, x: -1, y: 20 } ],
+        [ 'part of a column', { mapId: 476, x: 17.5, y: 20 } ],
+        [ 'a row above the map', { mapId: 476, x: 17, y: -1 } ],
+        [ 'part of a row', { mapId: 476, x: 17, y: 20.5 } ],
+        [ 'a row too far to write in plain digits', { mapId: 476, x: 17, y: 1e21 } ],
+        [ 'no row', { mapId: 476, x: 17 } ],
+      ])('refuses %s, which the game would quietly ignore', (_name, start) =>
+      {
+        // Arrange: a start the game could not begin on.
+
+        // Act.
+        const option = rules.playtestOption(start);
+
+        // Assert.
+        expect(option)
+          .toBeNull();
       });
     });
 

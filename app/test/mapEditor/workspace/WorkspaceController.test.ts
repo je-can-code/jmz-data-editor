@@ -640,7 +640,7 @@ describe('WorkspaceController', () =>
 
       // Assert.
       expect([ opened, controller.getState().notice ])
-        .toStrictEqual([ [ { path: '/map.html?view=event&map=12&event=5', name: 'jmz-event-12-5', width: 1240, height: 820 } ], null ]);
+        .toStrictEqual([ [ { path: '/map.html?view=event&map=12&event=5', name: 'jmz-event-12-5', width: 1240, height: 1100 } ], null ]);
     });
 
     it('says so when the page was not allowed to open the window', () =>

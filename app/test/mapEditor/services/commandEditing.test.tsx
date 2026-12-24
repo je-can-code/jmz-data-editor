@@ -14,6 +14,7 @@ import type { DatabaseNamesJson } from '../../../src/mapEditor/core/commandList/
 import { DocumentHub } from '../../../src/mapEditor/core/history/DocumentHub.ts';
 import { eventHistoryKey } from '../../../src/mapEditor/core/history/historyKeys.ts';
 import type { RmmzEventCommand, RmmzMap } from '../../../src/mapEditor/core/model/rmmzTypes.ts';
+import { PluginModuleRegistry } from '../../../src/mapEditor/core/modules/PluginModuleRegistry.ts';
 import { wireCommandEditing } from '../../../src/mapEditor/services/commandEditing.ts';
 import type { MapEditorServices } from '../../../src/mapEditor/services/MapEditorServices.ts';
 import { MapEditorServicesProvider } from '../../../src/mapEditor/services/MapEditorServicesContext.tsx';
@@ -25,7 +26,8 @@ import { buildMapJson } from '../support/fixtures.ts';
 /*
  * Command editing arrives in two halves, the list with its catalog and the eight hand-built editors with the
  * plugin headers, and this is where one window joins them. It owes the window every hand-built editor registered
- * from the start, and nothing fetched until a list asks. Once asked, it owes the catalog an entry for every command
+ * from the start, bound to the window's plugin modules so Show Text offers the settings they add, and nothing fetched
+ * until a list asks. Once asked, it owes the catalog an entry for every command
  * the enabled plugins declare, the editors' pickers the project's names, and one read of each however often it is
  * asked. It tells the header store last, so anything redrawing on the headers finds the catalog and the names
  * already in place, and a project whose headers cannot be read still loses nothing but their plugin commands'
@@ -109,14 +111,14 @@ describe('wireCommandEditing', () =>
   };
 
   /**
-   * A catalog of the built-in commands, and an empty registry.
-   * @returns {{ catalog: CommandCatalog, registry: CommandEditorRegistry }} The pieces.
+   * A catalog of the built-in commands, an empty registry, and plugin modules none of which is on.
+   * @returns {{ catalog: CommandCatalog, registry: CommandEditorRegistry, modules: PluginModuleRegistry }} The pieces.
    */
   const buildParts = () =>
   {
     const catalog = new CommandCatalog();
     registerBuiltInCommands(catalog);
-    return { catalog, registry: new CommandEditorRegistry() };
+    return { catalog, registry: new CommandEditorRegistry(), modules: new PluginModuleRegistry(catalog) };
   };
 
   /**
@@ -128,10 +130,10 @@ describe('wireCommandEditing', () =>
   {
     // Arrange.
     const { api, asked } = buildApi();
-    const { catalog, registry } = buildParts();
+    const { catalog, registry, modules } = buildParts();
 
     // Act.
-    wireCommandEditing(api, catalog, registry);
+    wireCommandEditing(api, catalog, registry, modules);
 
     // Assert.
     const handBuilt = [ 101, 102, 111, 122, 201, 205, 355, 357, 121 ]
@@ -157,8 +159,8 @@ describe('wireCommandEditing', () =>
   {
     // Arrange: a listener noting what it finds when the store tells it.
     const { api, asked } = buildApi();
-    const { catalog, registry } = buildParts();
-    const editing = wireCommandEditing(api, catalog, registry);
+    const { catalog, registry, modules } = buildParts();
+    const editing = wireCommandEditing(api, catalog, registry, modules);
     const seen: unknown[] = [];
     editing.headers.subscribe(() => seen.push([ catalog.entry(STOP_TIME_ID)?.name, editing.environment.names?.('switch') ]));
 
@@ -179,10 +181,10 @@ describe('wireCommandEditing', () =>
   {
     // Arrange: a module registered its own entry for J-TIME's command first.
     const { api } = buildApi();
-    const { catalog, registry } = buildParts();
+    const { catalog, registry, modules } = buildParts();
     const own: CommandCatalogEntry = { id: STOP_TIME_ID, code: 357, name: 'Plugin: the module\'s own', category: 'Plugin', keywords: [], fields: [], sentence: 'x' };
     catalog.register(own);
-    const editing = wireCommandEditing(api, catalog, registry);
+    const editing = wireCommandEditing(api, catalog, registry, modules);
 
     // Act.
     await editing.load();
@@ -196,8 +198,8 @@ describe('wireCommandEditing', () =>
   {
     // Arrange.
     const { api } = buildApi({ failHeaders: true });
-    const { catalog, registry } = buildParts();
-    const editing = wireCommandEditing(api, catalog, registry);
+    const { catalog, registry, modules } = buildParts();
+    const editing = wireCommandEditing(api, catalog, registry, modules);
     const told = vi.fn();
     editing.headers.subscribe(told);
 
@@ -213,8 +215,8 @@ describe('wireCommandEditing', () =>
   {
     // Arrange: the names read, then switch 1 renamed where System.json is being edited.
     const { api } = buildApi();
-    const { catalog, registry } = buildParts();
-    const editing = wireCommandEditing(api, catalog, registry);
+    const { catalog, registry, modules } = buildParts();
+    const editing = wireCommandEditing(api, catalog, registry, modules);
     await editing.load();
     const before = editing.environment.names?.('switch');
 
@@ -229,8 +231,8 @@ describe('wireCommandEditing', () =>
   it('settles at once without a server, with nothing to read', async () =>
   {
     // Arrange.
-    const { catalog, registry } = buildParts();
-    const editing = wireCommandEditing(null, catalog, registry);
+    const { catalog, registry, modules } = buildParts();
+    const editing = wireCommandEditing(null, catalog, registry, modules);
     const told = vi.fn();
     editing.headers.subscribe(told);
 
@@ -240,6 +242,19 @@ describe('wireCommandEditing', () =>
     // Assert.
     expect([ told.mock.calls.length, editing.environment.names?.('switch') ])
       .toStrictEqual([ 0, [] ]);
+  });
+
+  it('binds the editors to the window\'s plugin modules, whose settings Show Text offers', () =>
+  {
+    // Arrange.
+    const { catalog, registry, modules } = buildParts();
+
+    // Act.
+    const editing = wireCommandEditing(null, catalog, registry, modules);
+
+    // Assert.
+    expect(editing.environment.modules)
+      .toBe(modules);
   });
 
   describe('in a command list', () =>
@@ -274,8 +289,8 @@ describe('wireCommandEditing', () =>
       const hub = new DocumentHub({ clientId: 'window-a' });
       hub.adopt('map:1', map as never);
       const { api } = buildApi({ sourcesWaitFor });
-      const { catalog, registry } = buildParts();
-      const editing = wireCommandEditing(api, catalog, registry);
+      const { catalog, registry, modules } = buildParts();
+      const editing = wireCommandEditing(api, catalog, registry, modules);
       const services = {
         hub,
         catalog,
@@ -394,8 +409,8 @@ describe('wireCommandEditing', () =>
     {
       const { api } = buildApi();
       const withMaps = { ...api, loadMapInfos: async () => [ null ] } as unknown as MapEditorApi;
-      const { catalog, registry } = buildParts();
-      const editing = wireCommandEditing(served ? withMaps : null, catalog, registry);
+      const { catalog, registry, modules } = buildParts();
+      const editing = wireCommandEditing(served ? withMaps : null, catalog, registry, modules);
       const entry = catalog.resolve(TRANSFER);
       const Editor = registry.editorFor(entry) as CommandEditor;
       const onChange = vi.fn();
@@ -482,8 +497,8 @@ describe('wireCommandEditing', () =>
         loadDatabaseNames: async () => buildNames(),
         loadCommandUsage: async () => ({ events: 0, codes: {}, pluginCommands: [] }),
       } as unknown as MapEditorApi;
-      const { catalog, registry } = buildParts();
-      const editing = wireCommandEditing(api, catalog, registry);
+      const { catalog, registry, modules } = buildParts();
+      const editing = wireCommandEditing(api, catalog, registry, modules);
       const services = {
         hub,
         catalog,

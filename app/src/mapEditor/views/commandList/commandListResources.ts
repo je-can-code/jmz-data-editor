@@ -2,7 +2,11 @@ import { createContext, useEffect, useState, useSyncExternalStore } from 'react'
 import type { MapEditorApi } from '../../core/api/MapEditorApi.ts';
 import { usageByEntry } from '../../core/commandList/commandUsage.ts';
 import type { DatabaseNamesJson } from '../../core/commandList/databaseNames.ts';
+import type { CharacterChoice } from '../../core/commandList/mapEventChoices.ts';
 import { ProjectNames } from '../../core/commandList/ProjectNames.ts';
+import type { RmmzTileset } from '../../core/model/rmmzTypes.ts';
+import type { MapCell } from '../../core/renderer/camera.ts';
+import type { StampSource } from '../../core/stamps/stamp.ts';
 
 /**
  * What every command list in a window reads with: the project's names for ids, and how often each command is used.
@@ -192,5 +196,37 @@ const createSoundPlayer = (createAudio: (url: string) => HTMLAudioElement): Soun
  */
 const SoundPlayerContext = createContext<SoundPlayer>(createSoundPlayer(url => new Audio(url)));
 
-export { commandListResourcesOf, createSoundPlayer, projectNamesOf, SoundPlayerContext, useCommandListResources, useProjectNames };
-export type { CommandListResources, SoundPlayer, SoundSettings };
+/**
+ * Carries the events of the map a command list belongs to, each labeled with its id, tile and name, so a character
+ * picker can offer them by name and a row can name them the same way. A list on no map, such as a common event's, has
+ * none, and there another event is named by its id instead.
+ */
+const MapEventsContext = createContext<readonly CharacterChoice[] | null>(null);
+
+/**
+ * Where a command list's event stands, for a tone's preview to show the map around it: the map, the event's tile, and
+ * the map's tileset, null until it is read.
+ */
+type TonePreviewMap = {
+  readonly map: StampSource;
+  readonly cell: MapCell;
+  readonly tileset: RmmzTileset | null;
+};
+
+/**
+ * Carries where a command list's event stands, so a tone's preview shows the event's own map, tinted, around it. A list
+ * on no map, such as a common event's, has none, and there a sample picture is tinted instead.
+ */
+const TonePreviewContext = createContext<TonePreviewMap | null>(null);
+
+export {
+  commandListResourcesOf,
+  createSoundPlayer,
+  MapEventsContext,
+  projectNamesOf,
+  SoundPlayerContext,
+  TonePreviewContext,
+  useCommandListResources,
+  useProjectNames,
+};
+export type { CommandListResources, SoundPlayer, SoundSettings, TonePreviewMap };

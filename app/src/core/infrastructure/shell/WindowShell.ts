@@ -6,13 +6,21 @@ import { CHANNEL_NAMES, openBroadcastChannel, type ChannelMessageEvent, type Mes
  * of that origin as a real window in its own renderer process, or to focus the window already showing it,
  * {@code clipboard-read} asks it for the system clipboard's text, which a page under NW.js cannot read itself: only
  * when the clipboard is the kind the marker names, and answered on the reply channel {@code replyTo} names; and
- * {@code play} asks it to start the open project's game in test mode, answered the same way.
+ * {@code play} asks it to start the open project's game in test mode, answered the same way, and a play carrying
+ * {@code start} asks for a new game that begins on that tile instead of where the database says.
  */
 type ShellRequest =
   | { readonly type: 'hello' }
   | { readonly type: 'open'; readonly url: string; readonly width?: number; readonly height?: number }
   | { readonly type: 'clipboard-read'; readonly marker: string; readonly replyTo: string }
-  | { readonly type: 'play'; readonly replyTo: string };
+  | { readonly type: 'play'; readonly replyTo: string }
+  | { readonly type: 'play'; readonly replyTo: string; readonly start: PlaytestStart };
+
+/**
+ * Where a playtest's new game begins when it is played from a tile: the map, and the column and row on it. The game
+ * honors it in that playtest alone, and nothing writes it into the project.
+ */
+type PlaytestStart = { readonly mapId: number; readonly x: number; readonly y: number };
 
 /**
  * What the shell announces on the shell channel: that it is listening, which it says when it starts and in answer to
@@ -54,10 +62,19 @@ type WindowRequest = {
   readonly name: string;
 
   /**
-   * A size for a new window, in pixels.
+   * A size for a new window, in pixels: the page's own room, without the title bar the desktop draws above it. A window
+   * asking for more than its screen holds opens as large as the screen allows (see WindowShellOptions.screen).
    */
   readonly width?: number;
   readonly height?: number;
+};
+
+/**
+ * The part of a screen windows may use, as a page sees it: the browser's {@code window.screen}, or a stand-in.
+ */
+type ScreenRoom = {
+  readonly availWidth: number;
+  readonly availHeight: number;
 };
 
 /**
@@ -100,7 +117,21 @@ type WindowShellOptions = {
    * Opens a channel by name, for a clipboard read's own reply channel. Left out, no read goes through the shell.
    */
   readonly openChannel?: (name: string) => MessageChannelLike | null;
+
+  /**
+   * The screen the page is on, read as each window opens, so none opens larger than the screen holds. Left out, every
+   * window opens at the size it asks for.
+   */
+  readonly screen?: ScreenRoom;
 };
+
+/**
+ * How much of a screen's height a window leaves for what the desktop draws around it, which a page cannot measure: the
+ * title bar above the window, and a panel along the screen's edge, which some desktops still count as room a window may
+ * use. A window asking for more height than the screen holds less this opens that much shorter than the screen, so all
+ * of it, title bar and all, lands on the screen.
+ */
+const WINDOW_FRAME_ROOM = 80;
 
 /**
  * What every clipboard reply channel's name starts with; a random UUID follows, so no other window knows it, and the
@@ -211,6 +242,8 @@ class WindowShell
 
   #openChannel: ((name: string) => MessageChannelLike | null) | null;
 
+  #screen: ScreenRoom | null;
+
   #relayed = false;
 
   /**
@@ -229,8 +262,8 @@ class WindowShell
   };
 
   /**
-   * @param {WindowShellOptions} options The channel, the origin, the browser's window opener, its clipboard read, and
-   * how to open a read's reply channel.
+   * @param {WindowShellOptions} options The channel, the origin, the browser's window opener, its clipboard read, how
+   * to open a read's reply channel, and the screen the page is on.
    */
   constructor(options: WindowShellOptions)
   {
@@ -239,6 +272,7 @@ class WindowShell
     this.#openWindow = options.openWindow;
     this.#readClipboardText = options.readClipboardText ?? null;
     this.#openChannel = options.openChannel ?? null;
+    this.#screen = options.screen ?? null;
 
     this.#channel?.addEventListener('message', this.#listener);
     this.#post({ type: 'hello' });
@@ -269,20 +303,22 @@ class WindowShell
   };
 
   /**
-   * Opens a window, or focuses the one already showing the page.
+   * Opens a window at the size it asks for, or as large as the screen allows when it asks for more, or focuses the
+   * window already showing the page.
    * @param {WindowRequest} request The window.
    * @returns {WindowOpenResult} What became of it.
    */
   open(request: WindowRequest): WindowOpenResult
   {
     const url = new URL(request.path, this.#origin).href;
+    const fitted = this.#fitToScreen(request);
     if (this.#relayed)
     {
-      this.#post({ type: 'open', url, width: request.width, height: request.height });
+      this.#post({ type: 'open', url, width: fitted.width, height: fitted.height });
       return 'relayed';
     }
 
-    return this.#openInBrowser(url, request);
+    return this.#openInBrowser(url, fitted);
   }
 
   /**
@@ -319,12 +355,18 @@ class WindowShell
    */
   play(): Promise<PlayResult>
   {
-    if (this.#relayed === false || this.#channel === null)
-    {
-      return Promise.resolve('unavailable');
-    }
+    return this.#play(replyTo => ({ type: 'play', replyTo }));
+  }
 
-    return this.#askShell<PlayResult>(PLAY_REPLY_PREFIX, replyTo => ({ type: 'play', replyTo }), playResultOf, PLAY_TIMEOUT_MS, 'unavailable');
+  /**
+   * Plays the open project as {@link play} does, but with a new game that begins on the tile given rather than where
+   * the database says. The game is told in its options alone, so the project's own start is never touched.
+   * @param {PlaytestStart} start Where the new game begins.
+   * @returns {Promise<PlayResult>} What became of it, as {@link play} says.
+   */
+  playFrom(start: PlaytestStart): Promise<PlayResult>
+  {
+    return this.#play(replyTo => ({ type: 'play', replyTo, start }));
   }
 
   /**
@@ -351,6 +393,21 @@ class WindowShell
       SHELL_READ_TIMEOUT_MS,
       null,
     );
+  }
+
+  /**
+   * Asks the NW.js shell for a playtest, plain or from a tile: unavailable at once with no shell to ask.
+   * @param {(replyTo: string) => ShellRequest} request Builds the play request, naming the reply channel.
+   * @returns {Promise<PlayResult>} What became of it.
+   */
+  #play(request: (replyTo: string) => ShellRequest): Promise<PlayResult>
+  {
+    if (this.#relayed === false || this.#channel === null)
+    {
+      return Promise.resolve('unavailable');
+    }
+
+    return this.#askShell<PlayResult>(PLAY_REPLY_PREFIX, request, playResultOf, PLAY_TIMEOUT_MS, 'unavailable');
   }
 
   /**
@@ -393,6 +450,26 @@ class WindowShell
     });
     this.#post(request(replyTo));
     return waitWithin(answered, milliseconds, unanswered).finally(() => reply.close());
+  }
+
+  /**
+   * Fits a request's size to the screen the page is on: never wider than the screen, and never taller than it less the
+   * room the desktop's title bar and panels take, so a window asking for more opens as large as the screen allows, all
+   * of it on the screen. A request without a size, or a page with no screen to read, keeps the size it asked for.
+   * @param {WindowRequest} request The request.
+   * @returns {WindowRequest} The request, at the size the window opens at.
+   */
+  #fitToScreen(request: WindowRequest): WindowRequest
+  {
+    if (this.#screen === null || request.width === undefined || request.height === undefined)
+    {
+      return request;
+    }
+
+    // the screen is read now rather than when the page started, since the page's own window may have moved to another
+    // screen since.
+    const { availWidth, availHeight } = this.#screen;
+    return { ...request, width: Math.min(request.width, availWidth), height: Math.min(request.height, availHeight - WINDOW_FRAME_ROOM) };
   }
 
   /**
@@ -461,7 +538,8 @@ const openDataEditor = (shell: WindowShell): WindowOpenResult =>
 let sharedShell: WindowShell | null = null;
 
 /**
- * Finds or makes the page's window shell, over the real shell channel and {@code window.open}.
+ * Finds or makes the page's window shell, over the real shell channel and {@code window.open}, keeping the windows it
+ * opens within the page's own screen.
  * @returns {WindowShell} The shell.
  */
 const pageWindowShell = (): WindowShell =>
@@ -472,6 +550,7 @@ const pageWindowShell = (): WindowShell =>
     openWindow: (url, name, features) => window.open(url, name, features),
     readClipboardText: () => navigator.clipboard.readText(),
     openChannel: openBroadcastChannel,
+    screen: window.screen,
   });
 
   return sharedShell;
@@ -492,6 +571,8 @@ export type {
   OpenBrowserWindow,
   PlayAnswer,
   PlayResult,
+  PlaytestStart,
+  ScreenRoom,
   ShellAnnouncement,
   ShellRequest,
   WindowOpenResult,

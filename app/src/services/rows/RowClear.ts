@@ -48,7 +48,6 @@ const BLANK_ITEM_ROW: RPG_Item = {
   consumable: true,
   itypeId: 1,
   price: 0,
-  kind: 1,
 };
 
 const BLANK_SKILL_ROW: RPG_Skill = {
@@ -136,7 +135,6 @@ const BLANK_ARMOR_ROW: RPG_Armor = {
   params: [ 0, 0, 0, 0, 0, 0, 0, 0 ],
   price: 0,
   atypeId: 0,
-  kind: 3,
 };
 
 const BLANK_WEAPON_ROW: RPG_Weapon = {
@@ -154,7 +152,6 @@ const BLANK_WEAPON_ROW: RPG_Weapon = {
   params: [ 0, 0, 0, 0, 0, 0, 0, 0 ],
   price: 0,
   wtypeId: 0,
-  kind: 2,
 };
 
 const BLANK_CLASS_ROW: RPG_Class = {

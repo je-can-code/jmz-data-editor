@@ -12,6 +12,7 @@ import type { JsonValue } from '../../../../src/mapEditor/core/model/json.ts';
 import type { RmmzEventCommand } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
 import type { RouteSetting } from '../../../../src/mapEditor/core/moveRoutes/routeStart.ts';
 import { SetMovementRouteEditor } from '../../../../src/mapEditor/views/commandEditors/SetMovementRouteEditor.tsx';
+import { MapEventsContext } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
 import type { RoutePreviewProps } from '../../../../src/mapEditor/views/moveRoute/RoutePreview.tsx';
 
 /**
@@ -34,7 +35,8 @@ vi.mock('../../../../src/mapEditor/views/moveRoute/RoutePreview.tsx', () => ({
  * Set Movement Route shows its route where it runs. On an event page that is the page's own map, the walker starting
  * where the commands before it on the page leave it; a common event runs wherever it is called from, so its route is
  * shown on a map the author picks, with nothing before it placing the walker; and an editor shown outside any list has
- * no map to show at all. Whoever moves is whoever the command names.
+ * no map to show at all. Whoever moves is whoever the command names, picked from the map's events by name when the
+ * command sits in a list on a map.
  */
 describe('SetMovementRouteEditor', () =>
 {
@@ -108,6 +110,29 @@ describe('SetMovementRouteEditor', () =>
     // Assert.
     expect(onChange.mock.calls)
       .toStrictEqual([ [ { code: 205, indent: 0, parameters: [ -1, route ] }, [] ] ]);
+  });
+
+  it('offers every event of the map by name for who moves, when the route sits in a list on a map', () =>
+  {
+    // Arrange: this event walks a route with no steps, on a map of two events.
+    stand.setting = null;
+    const entry = BUILT_IN_ENTRIES.find(each => each.code === 205) as CommandCatalogEntry;
+    const route = { list: [ { code: 0 } ], repeat: false, skippable: false, wait: true };
+    const onChange = vi.fn();
+    const events = [ { id: 1, label: '001 (03,04) - Bath door' }, { id: 3, label: '003 (05,04) - Lantern' } ];
+    render(
+      <MapEventsContext.Provider value={events}>
+        <SetMovementRouteEditor entry={entry} command={{ code: 205, indent: 0, parameters: [ 0, route ] }} continuation={[]} onChange={onChange}/>
+      </MapEventsContext.Provider>
+    );
+
+    // Act.
+    fireEvent.mouseDown(screen.getByLabelText('Who moves'));
+    fireEvent.click(screen.getByRole('option', { name: /Lantern/u }));
+
+    // Assert: the lantern walks the route as it was.
+    expect(onChange.mock.calls)
+      .toStrictEqual([ [ { code: 205, indent: 0, parameters: [ 3, route ] }, [] ] ]);
   });
 
   it('shows a command it cannot read as it stands, with no route to edit', () =>

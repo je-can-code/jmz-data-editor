@@ -20,15 +20,16 @@ const INTENSITIES = {
 } as const;
 
 /**
- * The strength a look a map names runs at where the sky cannot be seen, or where nothing drives a sky at all
- * (MapWeatherResolver.ShelteredIntensity): its middle rung.
+ * The strength a look a map names runs at when the map names none (MapWeatherResolver.DefaultIntensity): its middle
+ * rung, indoors and out, whatever the sky is doing.
  */
-const SHELTERED_INTENSITY = INTENSITIES.moderate;
+const DEFAULT_INTENSITY = INTENSITIES.moderate;
 
 /**
  * How strongly a look a map names runs, as MapWeatherResolver#intensityFor decides with J-Weather-Time's climates bent
- * into it: under open sky it rises and falls with the sky's own strength, as the map's climate, if it names one the
- * config knows, answers it; under a roof, or with no sky driven at all, it sits at its middle rung.
+ * into it: at the strength the map names, or at its middle rung when it names none, whatever the sky is doing. A map that
+ * names a look owns how hard it comes down, so nothing about it is left to the sky's roll; only a climate the config
+ * knows, under open sky with a sky driven, has it answer the sky instead, and only while it names no strength of its own.
  * @param {WeatherDeclaration} declaration What the map's note says.
  * @param {SkyWeather | null} sky What the sky is doing, or null when nothing drives one.
  * @param {ClimateTables} climates The climates J-Weather's config holds; none unless given.
@@ -36,10 +37,9 @@ const SHELTERED_INTENSITY = INTENSITIES.moderate;
  */
 const intensityFor = (declaration: WeatherDeclaration, sky: SkyWeather | null, climates: ClimateTables = NO_CLIMATES): string =>
 {
-  const skyIntensity = declaration.hasSky && sky !== null
-    ? sky.intensity
-    : SHELTERED_INTENSITY;
-  return climateIntensity(declaration, sky, skyIntensity, climates);
+  // a strength the map names is the one it runs at; one named without holds its middle rung rather than chance's.
+  const authored = declaration.intensity ?? DEFAULT_INTENSITY;
+  return climateIntensity(declaration, sky, authored, climates);
 };
 
 /**
@@ -93,5 +93,5 @@ const isSameWeather = (left: ResolvedWeather | null, right: ResolvedWeather | nu
   return left.preset === right.preset && left.intensity === right.intensity;
 };
 
-export { intensityFor, INTENSITIES, isSameWeather, resolveWeather, SHELTERED_INTENSITY };
+export { DEFAULT_INTENSITY, intensityFor, INTENSITIES, isSameWeather, resolveWeather };
 export type { ResolvedWeather };

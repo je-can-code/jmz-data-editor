@@ -239,7 +239,7 @@ describe('mapEditorViews', () =>
         ]);
     });
 
-    it('asks for a window wide enough for a page\'s settings beside its commands', () =>
+    it('asks for a window wide enough for a page\'s settings beside its commands, and tall enough for all of them', () =>
     {
       // Arrange.
       const network = new MemoryChannelNetwork();
@@ -257,7 +257,7 @@ describe('mapEditorViews', () =>
 
       // Assert.
       expect(heard.map(message => [ (message as { width: number }).width, (message as { height: number }).height ]))
-        .toStrictEqual([ [ 1240, 820 ] ]);
+        .toStrictEqual([ [ 1240, 1100 ] ]);
     });
 
     it('asks for a blueprint\'s event\'s window by the blueprint, its window named apart from any map\'s', () =>

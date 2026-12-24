@@ -11,6 +11,7 @@ import type { JsonValue } from '../../../src/mapEditor/core/model/json.ts';
 import type { RmmzMapEvent } from '../../../src/mapEditor/core/model/rmmzTypes.ts';
 import type { MapEditorApi } from '../../../src/mapEditor/core/api/MapEditorApi.ts';
 import type { ViewStore } from '../../../src/mapEditor/core/preview/RememberedView.ts';
+import { NO_START, type PlayerStart } from '../../../src/mapEditor/core/system/playerStart.ts';
 import { renameEntry } from '../../../src/mapEditor/core/system/systemNames.ts';
 import { createMapEditorServices, type MapEditorEnvironment, type MapEditorServices } from '../../../src/mapEditor/services/MapEditorServices.ts';
 import { projectNamesOf } from '../../../src/mapEditor/views/commandList/commandListResources.ts';
@@ -37,6 +38,11 @@ import { envelope, FakeEventSource, MemoryChannelNetwork, stubFetch } from '../s
  * A window has one clock. It starts where the game does once a module offering it switches on, follows the game's
  * starting time while the author leaves it be, and keeps the hour the author picks however often the modules switch on
  * afresh.
+ *
+ * A window reads where a new game starts along with the party, so its maps mark the start, and reads it again whenever
+ * System.json changes on disk, whoever changed it. Moving the start writes only the three start settings, credited to
+ * this window, and then reads the start again at once rather than waiting for the stream, which skips this window's own
+ * writes. A window with no server refuses to move it.
  *
  * Once something asks, a window counts every blueprint's copies from every map's notes, and counts them again whenever a
  * map changes on disk or the stream comes back, never before it is asked and never for a file that is no map.
@@ -178,6 +184,12 @@ describe('MapEditorServices', () =>
   {
     setTimeout(resolve, 0);
   });
+
+  /**
+   * Where a new game starts, as the server reads it with the party: map 476, on 17, 20, led by the third character on
+   * the actors' sheet.
+   */
+  const NEW_GAME_START: PlayerStart = { mapId: 476, x: 17, y: 20, characterName: 'Actor1', characterIndex: 2 };
 
   /**
    * Waits until a window can change a blueprint: its copies counted, the other windows heard from.
@@ -467,7 +479,7 @@ describe('MapEditorServices', () =>
       if (request.url.endsWith('/api/new-game'))
       {
         reads += 1;
-        return envelope({ party });
+        return envelope({ party, start: NEW_GAME_START });
       }
 
       return request.url.endsWith('/api/plugin-metadata') ? new Response('var $plugins = [];') : envelope({});
@@ -507,6 +519,90 @@ describe('MapEditorServices', () =>
     expect(before)
       .toStrictEqual({ party: [] });
     services.stop();
+  });
+
+  it('reads where a new game starts with the party, and again once System.json changes on disk', async () =>
+  {
+    // Arrange: a project whose new game starts wherever the test says.
+    let start = NEW_GAME_START;
+    const { fetch } = stubFetch(request =>
+    {
+      if (request.url.endsWith('/api/new-game'))
+      {
+        return envelope({ party: [ 1 ], start });
+      }
+
+      return request.url.endsWith('/api/plugin-metadata') ? new Response('var $plugins = [];') : envelope({});
+    });
+    const { environment, sources } = buildEnvironment(new MemoryChannelNetwork(), 'window-a');
+    const services = createMapEditorServices({ ...environment, fetch });
+    const before = services.playerStart.start();
+
+    // Act: started; then another app moves the start to map 9, on 1, 1.
+    services.start();
+    await vi.waitFor(() =>
+    {
+      expect(services.playerStart.start())
+        .toStrictEqual(NEW_GAME_START);
+    });
+    start = { ...NEW_GAME_START, mapId: 9, x: 1, y: 1 };
+    sources[0].emitChange({ path: 'data/System.json', kind: 'write', client: '' });
+
+    // Assert: nothing marked before starting, then each start as read.
+    await vi.waitFor(() =>
+    {
+      expect(services.playerStart.start())
+        .toStrictEqual({ mapId: 9, x: 1, y: 1, characterName: 'Actor1', characterIndex: 2 });
+    });
+    expect(before)
+      .toStrictEqual(NO_START);
+    services.stop();
+  });
+
+  it('moves the start through the server as this window\'s write, then reads it again without waiting on the stream', async () =>
+  {
+    // Arrange: a project whose start moves once the server takes a write, which the window has not started reading yet.
+    let start = NEW_GAME_START;
+    const { fetch, requests } = stubFetch(request =>
+    {
+      if (request.method === 'PUT' && request.url.endsWith('/api/system/start'))
+      {
+        start = { ...NEW_GAME_START, mapId: 4, x: 5, y: 7 };
+        return new Response(null, { status: 204 });
+      }
+
+      return request.url.endsWith('/api/new-game') ? envelope({ party: [ 1 ], start }) : envelope({});
+    });
+    const { environment } = buildEnvironment(new MemoryChannelNetwork(), 'window-a');
+    const services = createMapEditorServices({ ...environment, fetch });
+
+    // Act.
+    await services.setPlayerStart({ mapId: 4, x: 5, y: 7 });
+
+    // Assert: the three fields written as this window's, then the moved start read back.
+    const write = requests.find(request => request.method === 'PUT');
+    expect([ write?.url, write?.body, write?.headers['x-jmz-client'], services.playerStart.start() ])
+      .toStrictEqual([
+        'http://api/api/system/start',
+        '{"startMapId":4,"startX":5,"startY":7}',
+        'window-a',
+        { mapId: 4, x: 5, y: 7, characterName: 'Actor1', characterIndex: 2 },
+      ]);
+  });
+
+  it('refuses to move the start in a window with no server to write through', async () =>
+  {
+    // Arrange: a window with no server.
+    const { environment } = buildEnvironment(new MemoryChannelNetwork(), 'window-a', null);
+    const services = createMapEditorServices(environment);
+
+    // Act.
+    const moving = services.setPlayerStart({ mapId: 4, x: 5, y: 7 });
+
+    // Assert.
+    await expect(moving)
+      .rejects
+      .toThrow('No project server is running, so there is no game to set a start in.');
   });
 
   it('counts the blueprints\' copies from every map\'s notes once asked, again when a map changes on disk or the stream comes back', async () =>

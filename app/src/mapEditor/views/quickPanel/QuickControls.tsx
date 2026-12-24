@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Autocomplete,
   Box,
   Button,
   ButtonBase,
   Checkbox,
+  Collapse,
   FormControlLabel,
   InputAdornment,
   MenuItem,
@@ -28,6 +29,8 @@ import type { JsonValue } from '../../core/model/json.ts';
 import type { RmmzEventImage } from '../../core/model/rmmzTypes.ts';
 import { parseDecimal, parseWholeNumber, type NumberLimits } from '../../core/properties/propertyInputs.ts';
 import { eventFrame, sheetKind } from '../../render/engine/characterFrames.ts';
+import { EditorEnvironmentProvider, EMPTY_ENVIRONMENT } from '../commandEditors/editorEnvironment.tsx';
+import { CharacterGallery } from '../eventPage/CharacterGallery.tsx';
 import { PickOnMapButton } from '../locationPicker/PickOnMapButton.tsx';
 import type { QuickResources } from './quickResources.ts';
 
@@ -698,13 +701,20 @@ const CHARACTER_OPTIONS: readonly QuickOption[] = Array.from({ length: 8 }, (_, 
 
 /**
  * Picks a page's picture: a character sheet, and which of its eight characters unless the sheet holds one alone,
- * with a preview of the frame it draws. A tile picture reads as such, and picking a sheet replaces it.
+ * with a preview of the frame it draws. A tile picture reads as such, and picking a sheet replaces it. Once the
+ * sheets are listed, the preview is also a button that unfolds a gallery of every character beneath the row, for
+ * finding one by sight rather than by its sheet's name; a pick there settles the sheet and the character together and
+ * folds the gallery away.
  * @param {ControlProps} props The field.
  * @returns {React.JSX.Element} The picker.
  */
 const GraphicControl = (props: ControlProps) =>
 {
   const { field, resources, onChange } = props;
+  const [ browsing, setBrowsing ] = useState(false);
+
+  // the gallery loads its sheets through the editor environment's server, which nothing above the quick panel provides.
+  const environment = useMemo(() => ({ ...EMPTY_ENVIRONMENT, api: resources.api }), [ resources.api ]);
   const value = field.mixed ? null : field.value as GraphicValue;
   const listed = resources.sheets ?? [];
   const current = value === null || value.tileId > 0 ? null : value.characterName;
@@ -722,35 +732,67 @@ const GraphicControl = (props: ControlProps) =>
   };
 
   const placeholder = value !== null && value.tileId > 0 ? `Tile ${value.tileId}` : MIXED;
+  const preview = <GraphicPreview api={resources.api} image={field.mixed ? undefined : field.preview}/>;
   return (
-    <Stack direction={'row'} spacing={1} alignItems={'center'} sx={{ width: '100%' }}>
-      <GraphicPreview api={resources.api} image={field.mixed ? undefined : field.preview}/>
-      <Autocomplete<string, false, true>
-        size={'small'}
-        sx={{ flex: 1, minWidth: 160 }}
-        options={sheets}
-        value={current as string}
-        disableClearable
-        getOptionLabel={name => (name === '' ? '(None)' : name)}
-        onChange={(_event, picked) => pickSheet(picked)}
-        renderInput={params => <TextField {...params} label={field.label} placeholder={current === null ? placeholder : undefined} slotProps={raisedWhenMixed(current === null)}/>}
-      />
-      {value !== null && value.characterName !== '' && value.tileId === 0 && single === false && (
-        <TextField
-          select
-          label={'Character'}
-          value={String(value.characterIndex)}
+    <Stack spacing={1} sx={{ width: '100%' }}>
+      <Stack direction={'row'} spacing={1} alignItems={'center'}>
+        {/* until the sheets are listed there is no gallery to unfold, so the preview stays a picture. */}
+        {resources.sheets === null
+          ? preview
+          : (
+            <ButtonBase
+              title={'Browse characters'}
+              aria-label={'Browse characters'}
+              aria-expanded={browsing}
+              onClick={() => setBrowsing(!browsing)}
+              sx={{ flexShrink: 0, borderRadius: 1 }}
+            >
+              {preview}
+            </ButtonBase>
+          )}
+        <Autocomplete<string, false, true>
           size={'small'}
-          sx={{ width: 140 }}
-          onChange={event => onChange({ ...value, characterIndex: Number(event.target.value) })}
-        >
-          {CHARACTER_OPTIONS.map(option => (
-            <MenuItem key={option.value} value={String(option.value)}>
-              {option.label}
-            </MenuItem>
-          ))}
-        </TextField>
-      )}
+          sx={{ flex: 1, minWidth: 160 }}
+          options={sheets}
+          value={current as string}
+          disableClearable
+          getOptionLabel={name => (name === '' ? '(None)' : name)}
+          onChange={(_event, picked) => pickSheet(picked)}
+          renderInput={params => <TextField {...params} label={field.label} placeholder={current === null ? placeholder : undefined} slotProps={raisedWhenMixed(current === null)}/>}
+        />
+        {value !== null && value.characterName !== '' && value.tileId === 0 && single === false && (
+          <TextField
+            select
+            label={'Character'}
+            value={String(value.characterIndex)}
+            size={'small'}
+            sx={{ width: 140 }}
+            onChange={event => onChange({ ...value, characterIndex: Number(event.target.value) })}
+          >
+            {CHARACTER_OPTIONS.map(option => (
+              <MenuItem key={option.value} value={String(option.value)}>
+                {option.label}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
+      </Stack>
+      <Collapse in={browsing} unmountOnExit>
+        <EditorEnvironmentProvider environment={environment}>
+          <CharacterGallery
+            sheets={listed}
+            characterName={current ?? ''}
+            characterIndex={value === null ? 0 : value.characterIndex}
+            onPick={(characterName, characterIndex) =>
+            {
+              // one click settles the sheet and the character together, replacing a tile as picking a sheet does.
+              onChange({ characterName, characterIndex, tileId: 0 });
+              setBrowsing(false);
+            }}
+            onClose={() => setBrowsing(false)}
+          />
+        </EditorEnvironmentProvider>
+      </Collapse>
     </Stack>
   );
 };

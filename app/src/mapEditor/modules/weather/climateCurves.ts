@@ -30,9 +30,9 @@ const climatesFrom = (block: JsonValue | undefined): ClimateTables =>
 
 /**
  * Finds the table a climate the map names answers the sky by (ClimateCurves.climateFor): none for a map naming none,
- * and none for a name the config does not know, so that map simply follows the sky, as it does in the game after the
- * plugin warns of it. A climate the config holds as anything but a table has no opinion either, as the plugin finds
- * nothing to read in it.
+ * and none for a name the config does not know, so that map holds the strength it would have had with no climate, as it
+ * does in the game after the plugin warns of it. A climate the config holds as anything but a table has no opinion
+ * either, as the plugin finds nothing to read in it.
  * @param {string | null} name The climate the map names, or null for none.
  * @param {ClimateTables} climates The config's climates.
  * @returns {JsonObject | null} The climate's table, or null when there is none to apply.
@@ -72,38 +72,47 @@ const lookUp = (table: JsonValue | undefined, key: string): string | null =>
 };
 
 /**
- * Bends the sky's strength through the climate a map names, as J-Weather-Time bends it (ClimateCurves.apply) for a map
- * naming a look of its own; a map naming none follows the sky as it is, climate or not. Under a roof, or with no sky
- * driven, the strength stands as J-Weather gave it. Otherwise a climate the config knows answers by the sky's condition
- * first, since how clear the sky is is no amount, then by the strength, then by its own default, and with nothing to
- * say about any of those, the sky's strength stands.
+ * Has a look a map names answer the sky through the climate the map names, as J-Weather-Time has it (ClimateCurves.apply):
+ * a look holds a steady strength, the one the map names or its middle one, so a climate is the only way for it to rise
+ * and fall with the sky at all, and a map naming none follows the sky as it is, climate or not. A strength the map names
+ * outranks its climate, as the more particular thing to have said; under a roof, or with no sky driven, there is no sky to
+ * answer; and a map naming no climate, or one the config does not know, holds steady too. Otherwise the climate answers by
+ * the sky's condition first, since how clear the sky is is no amount, then by the sky's strength, then by its own default,
+ * and with nothing to say about any of those, the sky's own strength stands.
  * @param {WeatherDeclaration} declaration What the map's note says.
  * @param {SkyWeather | null} sky What the sky is doing, or null when nothing drives one.
- * @param {string} skyIntensity The strength J-Weather arrived at for the map's look.
+ * @param {string} authoredIntensity The strength J-Weather settled on for the map's look, from its note alone.
  * @param {ClimateTables} climates The config's climates.
  * @returns {string} The strength the map's look runs at.
  */
-const climateIntensity = (declaration: WeatherDeclaration, sky: SkyWeather | null, skyIntensity: string, climates: ClimateTables): string =>
+const climateIntensity = (declaration: WeatherDeclaration, sky: SkyWeather | null, authoredIntensity: string, climates: ClimateTables): string =>
 {
+  // a strength the map named outright is the last word, and no climate argues with it.
+  if (declaration.intensity !== null)
+  {
+    return authoredIntensity;
+  }
+
   // under a roof there is no sky to answer, and with none driven there is nothing to answer.
   if (declaration.hasSky === false || sky === null)
   {
-    return skyIntensity;
+    return authoredIntensity;
   }
 
   const climate = climateFor(declaration.climate, climates);
   if (climate === null)
   {
-    return skyIntensity;
+    return authoredIntensity;
   }
 
+  // from here the place answers the sky, so the sky's own condition and strength are read, never the steady one.
   const byType = lookUp(climate['byType'], sky.type);
   if (byType !== null)
   {
     return byType;
   }
 
-  const byIntensity = lookUp(climate['byIntensity'], skyIntensity);
+  const byIntensity = lookUp(climate['byIntensity'], sky.intensity);
   if (byIntensity !== null)
   {
     return byIntensity;
@@ -112,7 +121,7 @@ const climateIntensity = (declaration: WeatherDeclaration, sky: SkyWeather | nul
   // a climate silent about this sky falls back to its own default, or failing that to the sky's strength.
   const fallback = climate['default'];
   return fallback === undefined
-    ? skyIntensity
+    ? sky.intensity
     : String(fallback);
 };
 

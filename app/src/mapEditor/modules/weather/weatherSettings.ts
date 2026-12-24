@@ -4,7 +4,8 @@ import type { ConfigRead, OnDemandConfig, SkyReader } from '../../core/modules/P
 import type { MapPropertiesModel, MapPropertiesSource, MapPropertyField } from '../../core/properties/moduleProperties.ts';
 import { skySettingFor } from '../lighting/skyTag.ts';
 import { weatherConfigFrom } from './weatherConfig.ts';
-import { readMapWeather, withWeatherPreset, withWeatherSuppressed, type MapWeather } from './weatherNote.ts';
+import { readMapWeather, withWeatherIntensity, withWeatherPreset, withWeatherSuppressed, type MapWeather } from './weatherNote.ts';
+import { DEFAULT_INTENSITY, INTENSITIES } from './weatherResolver.ts';
 import { weatherPresetOf } from './weatherTags.ts';
 
 /**
@@ -14,13 +15,14 @@ const WEATHER_SETTINGS_ID = 'weather.settings';
 
 /**
  * J-Weather, as a plugin reading whether a map has a sky (MapWeatherResolver.declarationFor): the sky's weather reaches
- * only a map with one, and a look the map names rises and falls with the sky's strength only under one. Both matter only
- * while J-Weather-Time drives that sky, so J-Weather's module says J-Weather reads it only then.
+ * only a map with one that names no look of its own, and a look the map names answers the sky only through a climate,
+ * and only under one. Both matter only while J-Weather-Time drives that sky, so J-Weather's module says J-Weather reads
+ * it only then.
  */
 const WEATHER_SKY: SkyReader = {
   id: 'weather.sky',
   follows: 'the weather',
-  does: 'The sky\'s weather reaches this map.',
+  does: 'The sky\'s weather reaches this map whenever it has no look of its own.',
 };
 
 /**
@@ -47,6 +49,35 @@ const UNLISTED_HINT = 'No looks are listed until data/config.weather.json is fix
  * What the opt-out says under it.
  */
 const NO_WEATHER_HINT = 'Keeps all weather off this map, its own and the sky\'s.';
+
+/**
+ * The strengths a look can run at, lightest first, as every look's ladder holds them.
+ */
+const INTENSITY_OPTIONS: readonly QuickOption[] = [
+  { value: INTENSITIES.light, label: 'Light' },
+  { value: INTENSITIES.moderate, label: 'Moderate' },
+  { value: INTENSITIES.heavy, label: 'Heavy' },
+];
+
+/**
+ * The value of the choice naming no strength on a map that names a climate, which no strength's name can be.
+ */
+const BY_CLIMATE = '';
+
+/**
+ * The choice naming no strength on a map that names a climate, which then decides how hard its look comes down.
+ */
+const BY_CLIMATE_OPTION: QuickOption = { value: BY_CLIMATE, label: 'Set by its climate' };
+
+/**
+ * What the strength setting says under it on a map naming no climate, where the strength is the map's alone.
+ */
+const STEADY_HINT = 'How hard it comes down here, whatever the sky is doing.';
+
+/**
+ * What the strength setting says under it on a map naming a climate, which answers the sky until a strength is picked.
+ */
+const CLIMATE_HINT = 'Its climate decides how hard it comes down until a strength is picked.';
 
 /**
  * Lists the looks a map's tag can name, from J-Weather's config as read, in the order the config holds them, each named
@@ -119,6 +150,37 @@ const lookField = (note: string, weather: MapWeather, read: ConfigRead | undefin
 };
 
 /**
+ * Builds the strength setting of a map naming a look: how hard it comes down, whatever the sky is doing. A map naming no
+ * strength holds its look at the middle one, so it shows as Moderate, and picking Moderate takes the strength away rather
+ * than writing out what the game does anyway. A map naming a climate leaves its strength to the climate instead until one
+ * is picked, so it offers the climate's own choice too, which is the one that takes the strength away, and Moderate there
+ * holds the look at the middle strength against the climate. Writing back the strength it shows leaves the note as it
+ * was, even where the note spells out the strength the game would hold anyway.
+ * @param {string} note The map's note.
+ * @param {MapWeather} weather The map's weather.
+ * @returns {MapPropertyField} The setting.
+ */
+const intensityField = (note: string, weather: MapWeather): MapPropertyField =>
+{
+  const { intensity, climate } = weather;
+  const steady = climate === null;
+
+  // the choice naming no strength is whatever the game does without one: the middle rung, or the climate's say.
+  const unnamed = steady ? DEFAULT_INTENSITY : BY_CLIMATE;
+  const options = steady ? INTENSITY_OPTIONS : [ BY_CLIMATE_OPTION, ...INTENSITY_OPTIONS ];
+  const value = intensity ?? unnamed;
+  return {
+    key: 'weather.intensity',
+    label: 'Intensity',
+    control: { kind: 'select', options },
+    value,
+    step: 'Change weather',
+    hint: steady ? STEADY_HINT : CLIMATE_HINT,
+    write: chosen => ({ note: chosen === value ? note : withWeatherIntensity(note, chosen === unnamed ? null : chosen as string) }),
+  };
+};
+
+/**
  * Says what the section says above its settings, when there is anything to say: that the note names a look more than
  * once, of which the game reads only one.
  * @param {MapWeather} weather The map's weather.
@@ -133,7 +195,8 @@ const weatherNote = (weather: MapWeather): string | null =>
 
 /**
  * Builds the settings of a map's weather, as J-Weather reads them from its note on arrival: the look it shows, named
- * from those the project's config lists; whether it opts out of weather altogether; and whether it has a sky, while
+ * from those the project's config lists; how hard that look comes down, offered only while the map names one, since a
+ * strength means nothing without a look; whether it opts out of weather altogether; and whether it has a sky, while
  * J-Weather is the first plugin the active modules say reads it ({@link skySettingFor}), as it is while J-Weather-Time
  * drives a sky and J-Lighting-Time is off. Each shows what the game will do, and each change writes the note in place, so
  * every other tag and every other word of it stays as written.
@@ -153,6 +216,7 @@ const weatherSettingsSource = (config: OnDemandConfig, skyReaders: () => readonl
     const weather = readMapWeather(note);
     const fields: MapPropertyField[] = [
       lookField(note, weather, config.current()),
+      ...(weather.preset === null ? [] : [ intensityField(note, weather) ]),
       {
         key: 'weather.none',
         label: 'No weather',

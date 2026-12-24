@@ -23,7 +23,8 @@ import { locateGameProject } from '../../../../support/gameProject.ts';
 describe('built-in commands', () =>
 {
   /**
-   * Names rows the way the database would, so sentences can be checked with names in them.
+   * Names rows the way the database would, and event 8 the way a list on a map names its events, so sentences can be
+   * checked with names in them.
    * @param {string} kind The kind of row.
    * @param {number} id The row id.
    * @returns {string | null} A name for a few known rows, null for the rest.
@@ -39,6 +40,7 @@ describe('built-in commands', () =>
       'map:2': 'Town',
       'common-event:31': 'Heal Party',
       'state:9': 'Poison',
+      'event:8': '008 (03,04) - partner',
     };
     return known[`${kind}:${id}`] ?? null;
   };
@@ -355,6 +357,18 @@ describe('built-in commands', () =>
       // Assert.
       expect(read)
         .toStrictEqual([ 'Show animation #33 on Player', 'Show animation #33 on This Event (wait)', 'Show animation #33 on Event #5' ]);
+    });
+
+    it('reads an event by the label its list names it with, where the list is on a map', () =>
+    {
+      // Arrange: nothing beyond the names, which label event 8 as its map's list would.
+
+      // Act.
+      const read = sentenceOf(212, [ 8, 33, false ]);
+
+      // Assert.
+      expect(read)
+        .toBe('Show animation #33 on 008 (03,04) - partner');
     });
 
     it('reads a move route by its first steps and sums up the rest', () =>

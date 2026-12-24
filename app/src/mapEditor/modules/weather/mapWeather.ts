@@ -82,11 +82,11 @@ const weatherRectFor = (view: WorldRect, mapWidth: number, mapHeight: number): W
 };
 
 /**
- * A map's weather in one map view, as J-Weather draws it in the game: the look the map's note names, at the strength the
- * sky gives it, bent through the map's climate, or its middle one, or on an outdoor map naming none, the sky's own look
- * at the sky's strength; each of the look's layers a population of particles moved exactly as the plugin moves them and
- * drawn with its pictures, sizes, colours, strengths and blends, settled on arrival so it opens as weather that has been
- * going. An opt-out, a map naming no look under no sky, and a look the config does not know draw nothing, as they do in
+ * A map's weather in one map view, as J-Weather draws it in the game: the look the map's note names, at the strength it
+ * names or its middle one, or at what the map's climate answers the sky with while it names none, or on an outdoor map
+ * naming no look, the sky's own look at the sky's strength; each of the look's layers a population of particles moved
+ * exactly as the plugin moves them and drawn with its pictures, sizes, colours, strengths and blends, settled on arrival
+ * so it opens as weather that has been going. An opt-out, a map naming no look under no sky, and a look the config does not know draw nothing, as they do in
  * the game.
  *
  * The game draws its weather over its screen; here the screen is the part of the map the view shows, so the weather is
@@ -102,7 +102,7 @@ class MapWeather implements WeatherDrawing
   #config: WeatherConfigFile | null;
 
   /**
-   * The climates the config holds, which bend the sky's strength for a map naming a look and a climate.
+   * The climates the config holds, which have a map naming a look and a climate, and no strength, answer the sky.
    */
   #climates: ClimateTables;
 

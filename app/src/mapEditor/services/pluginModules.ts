@@ -3,6 +3,7 @@ import { MapEditorApiError, type MapEditorApi } from '../core/api/MapEditorApi.t
 import { jsonEquals, type JsonValue } from '../core/model/json.ts';
 import type { ConfigRead, OnDemandConfig, PluginModule } from '../core/modules/PluginModule.ts';
 import { configNamesOf, enabledPlugins, type PluginModuleRegistry } from '../core/modules/PluginModuleRegistry.ts';
+import { bubblesModule } from '../modules/bubbles/bubblesModule.ts';
 import { jabsModule } from '../modules/jabs/jabsModule.ts';
 import { lightingModule } from '../modules/lighting/lightingModule.ts';
 import { pixelModule } from '../modules/pixel/pixelModule.ts';
@@ -22,6 +23,7 @@ const SHIPPED_MODULES: readonly PluginModule[] = [
   weatherModule,
   regionsModule,
   pixelModule,
+  bubblesModule,
 ];
 
 /**

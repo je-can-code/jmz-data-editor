@@ -28,6 +28,7 @@ import {
 import { precisePoint } from '../core/renderer/precisePoint.ts';
 import { castsTone } from '../core/renderer/screenTone.ts';
 import type { SkyWeather, WeatherLayerDefinition } from '../core/renderer/weatherLayer.ts';
+import type { PlayerStart } from '../core/system/playerStart.ts';
 import {
   centerCamera,
   fitCamera,
@@ -496,8 +497,9 @@ class PixiMapRenderer implements MapRenderer
     );
     slots.ghosts.addChild(this.#events.ghosts);
 
-    // the footprints sit beneath the markers they join, each marker in its footprint's corner.
-    slots.markers.addChild(this.#events.footprints, this.#events.markers);
+    // the footprints sit beneath the markers they join, each marker in its footprint's corner; the start's mark goes over
+    // them all, so no marker ever hides where the game begins.
+    slots.markers.addChild(this.#events.footprints, this.#events.markers, this.#events.start);
     this.#stage.addChild(this.#world);
     this.#applyVisibility();
   }
@@ -915,6 +917,12 @@ class PixiMapRenderer implements MapRenderer
     this.#events.setFootprintReader(read);
     this.#eventsDirty = true;
     this.#selectionDirty = true;
+  }
+
+  setPlayerStart(start: PlayerStart): void
+  {
+    // the mark is drawn at once, on the map shown, or let go of on any other, and the event layer asks for the frame.
+    this.#events.setPlayerStart(start);
   }
 
   frameTimings(): FrameTimings
@@ -1714,6 +1722,9 @@ class PixiMapRenderer implements MapRenderer
     // what the game draws.
     this.#events.markers.visible = layers.events && this.#isOn('markers');
     this.#events.footprints.visible = this.#events.markers.visible;
+
+    // the start's mark is the editor's too, so it shows and hides with the markers.
+    this.#events.start.visible = this.#events.markers.visible;
     this.#events.setFadedShown(this.#isOn('markers'));
     const scene = this.#scene;
     if (scene !== null)

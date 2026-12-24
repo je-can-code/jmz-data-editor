@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Autocomplete, Box, Button, TextField, Typography } from '@mui/material';
+import { Box, Button, TextField, Typography } from '@mui/material';
 import type { TextureImage } from '../../core/renderer/MapRenderer.ts';
+import { galleryLabel } from '../../core/eventPage/characterGallery.ts';
 import {
   DIRECTION_OPTIONS,
   eventImageMode,
@@ -22,6 +23,7 @@ import { projectImagesFor } from '../../render/projectImages.ts';
 import { TileThumb } from '../../workspace/panels/palette/TileThumb.tsx';
 import { settleWhileCurrent, useEditorEnvironment } from '../commandEditors/editorEnvironment.tsx';
 import { EditorStack, FieldRow, NumberField, SelectField } from '../commandEditors/editorFields.tsx';
+import { CharacterGallery } from './CharacterGallery.tsx';
 import {
   CharacterCell,
   CharacterSheetGrid,
@@ -175,6 +177,98 @@ const TilePanel = (props: {
 };
 
 /**
+ * What the character half of the picker takes.
+ */
+type CharacterChooserProps = {
+  /**
+   * The page's image, exactly as RMMZ stores it.
+   */
+  readonly value: RmmzEventImage;
+
+  /**
+   * Hands back the image after a character is picked.
+   */
+  readonly onChange: (value: RmmzEventImage) => void;
+
+  /**
+   * Every sheet in img/characters, or null when no server can list the folder.
+   */
+  readonly sheetNames: readonly string[] | null;
+
+  /**
+   * Whether the character gallery is unfolded.
+   */
+  readonly galleryOpen: boolean;
+
+  /**
+   * Unfolds the gallery, or folds it away.
+   */
+  readonly onGalleryOpen: (open: boolean) => void;
+};
+
+/**
+ * Chooses the page's character: the gallery of every sheet while it is unfolded, and while it is not, a button that
+ * unfolds it beside the name of the character chosen now. Without a server that lists the characters folder, the
+ * sheet's name is typed instead, and its characters are picked from that one sheet's grid.
+ * @param {CharacterChooserProps} props The image, what to do with a new one, the sheets, and the gallery's state.
+ * @returns {React.JSX.Element} The chooser.
+ */
+const CharacterChooser = (props: CharacterChooserProps) =>
+{
+  const { value, onChange, sheetNames, galleryOpen, onGalleryOpen } = props;
+  const [ browsingSheet, setBrowsingSheet ] = useState(value.characterName);
+  const browsingSheetImage = useCharacterSheetImage(browsingSheet);
+
+  // with no listing to browse, the sheet is named by hand, and clicking a cell of its grid commits it.
+  if (sheetNames === null)
+  {
+    return (
+      <>
+        <TextField size={'small'} label={'Character sheet'} value={browsingSheet} onChange={event => setBrowsingSheet(event.target.value)}/>
+        {browsingSheet === ''
+          ? null
+          : (
+            <CharacterSheetGrid characterName={browsingSheet} sheet={browsingSheetImage}
+              selected={value.characterName === browsingSheet} selectedIndex={value.characterIndex}
+              onPick={cellIndex => onChange(withCharacter(value, browsingSheet, cellIndex))}/>
+          )}
+      </>
+    );
+  }
+
+  if (galleryOpen)
+  {
+    return (
+      <CharacterGallery
+        sheets={sheetNames}
+        characterName={value.characterName}
+        characterIndex={value.characterIndex}
+        onPick={(characterName, cellIndex) =>
+        {
+          // one click settles the sheet and the character together, so the gallery's work is done.
+          onChange(withCharacter(value, characterName, cellIndex));
+          onGalleryOpen(false);
+        }}
+        onClose={() => onGalleryOpen(false)}
+      />
+    );
+  }
+
+  const label = galleryLabel(value);
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      <Button size={'small'} variant={'outlined'} onClick={() => onGalleryOpen(true)} sx={{ flexShrink: 0 }}>
+        {value.characterName === '' ? 'Choose a character' : 'Change character'}
+      </Button>
+      {/* name the sheet too, so the file behind the picture can still be found in the folder. */}
+      {value.characterName === ''
+        ? null
+        : <Typography variant={'body2'} color={'text.secondary'} noWrap title={label}>{label}</Typography>}
+    </Box>
+  );
+};
+
+/**
  * What the graphic picker takes: an event page's image, exactly as RMMZ stores it, and the current map's tileset
  * for the tile half of the picker.
  */
@@ -199,8 +293,9 @@ type GraphicPickerProps = {
 /**
  * Edits an event page's graphic: a character cut from a sheet in {@code img/characters} ({@code $} and {@code !}
  * sheets read the way RMMZ itself reads them), a tile cut from the map's own tileset (its B to E sheets), or no
- * image at all. The live preview above the picker always draws the way the engine draws the page right now, never
- * the sheet or cell being browsed, so it only changes once a pick is actually made.
+ * image at all. Characters are picked from a gallery of every sheet, which unfolds when the character half is chosen
+ * and folds away once a character is picked. The live preview above the picker always draws the way the engine draws
+ * the page right now, never the sheet or cell being browsed, so it only changes once a pick is actually made.
  * @param {GraphicPickerProps} props The image, what to do with a change, and the map's tileset.
  * @returns {React.JSX.Element} The picker.
  */
@@ -209,11 +304,12 @@ const GraphicPicker = (props: GraphicPickerProps) =>
   const { value, onChange, tileset } = props;
   const mode = eventImageMode(value);
   const [ panel, setPanel ] = useState<EventImageMode>(mode);
-  const [ browsingSheet, setBrowsingSheet ] = useState(value.characterName);
+
+  // a page opened on its character keeps the gallery folded; choosing the character half is what unfolds it.
+  const [ galleryOpen, setGalleryOpen ] = useState(false);
 
   const sheetNames = useCharacterSheetNames();
   const previewSheet = useCharacterSheetImage(value.characterName);
-  const browsingSheetImage = useCharacterSheetImage(browsingSheet);
   const tilesetSheets = useTilesetSheetImages(tileset);
 
   return (
@@ -230,7 +326,13 @@ const GraphicPicker = (props: GraphicPickerProps) =>
           >
             No image
           </Button>
-          <Button size={'small'} variant={panel === 'character' ? 'contained' : 'outlined'} onClick={() => setPanel('character')}>
+          <Button size={'small'} variant={panel === 'character' ? 'contained' : 'outlined'}
+            onClick={() =>
+            {
+              setPanel('character');
+              setGalleryOpen(true);
+            }}
+          >
             Character
           </Button>
           <Button size={'small'} variant={panel === 'tile' ? 'contained' : 'outlined'} onClick={() => setPanel('tile')}>
@@ -241,25 +343,8 @@ const GraphicPicker = (props: GraphicPickerProps) =>
       {panel === 'character'
         ? (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            {sheetNames === null
-              ? <TextField size={'small'} label={'Character sheet'} value={browsingSheet} onChange={event => setBrowsingSheet(event.target.value)}/>
-              : (
-                <Autocomplete
-                  size={'small'}
-                  sx={{ width: 260 }}
-                  options={sheetNames as string[]}
-                  value={browsingSheet === '' ? null : browsingSheet}
-                  onChange={(_event, picked) => setBrowsingSheet(picked ?? '')}
-                  renderInput={params => <TextField {...params} label={'Character sheet'}/>}
-                />
-              )}
-            {browsingSheet === ''
-              ? null
-              : (
-                <CharacterSheetGrid characterName={browsingSheet} sheet={browsingSheetImage}
-                  selected={value.characterName === browsingSheet} selectedIndex={value.characterIndex}
-                  onPick={cellIndex => onChange(withCharacter(value, browsingSheet, cellIndex))}/>
-              )}
+            <CharacterChooser value={value} onChange={onChange} sheetNames={sheetNames} galleryOpen={galleryOpen}
+              onGalleryOpen={setGalleryOpen}/>
             {value.characterName === ''
               ? null
               : (

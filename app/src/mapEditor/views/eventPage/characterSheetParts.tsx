@@ -3,7 +3,7 @@ import { Box } from '@mui/material';
 import type { TextureImage } from '../../core/renderer/MapRenderer.ts';
 import { sheetGrid } from '../../core/eventPage/eventImage.ts';
 import { drawCharacterFrame } from '../../render/characterCanvas.ts';
-import { projectImagesFor } from '../../render/projectImages.ts';
+import { projectImagesFor, type ProjectImages } from '../../render/projectImages.ts';
 import { settleWhileCurrent, useEditorEnvironment } from '../commandEditors/editorEnvironment.tsx';
 
 /**
@@ -30,11 +30,13 @@ const useCharacterSheetNames = (): readonly string[] | null =>
 };
 
 /**
- * Loads one character sheet, through the window's shared image cache.
+ * Loads one character sheet, through the window's shared image cache unless the caller hands over a cache of its own.
  * @param {string} characterName The sheet's name, or an empty string for none.
+ * @param {ProjectImages | null} images A cache of the caller's own, like the character gallery's, or null for the
+ * window's shared one.
  * @returns {TextureImage | null} The sheet, or null while it is missing, loading or not asked for.
  */
-const useCharacterSheetImage = (characterName: string): TextureImage | null =>
+const useCharacterSheetImage = (characterName: string, images: ProjectImages | null = null): TextureImage | null =>
 {
   const { api } = useEditorEnvironment();
   const [ loaded, setLoaded ] = useState<{ name: string; image: TextureImage | null } | null>(null);
@@ -45,8 +47,10 @@ const useCharacterSheetImage = (characterName: string): TextureImage | null =>
       return undefined;
     }
 
-    return settleWhileCurrent(projectImagesFor(api).image('characters', characterName), image => setLoaded({ name: characterName, image }));
-  }, [ api, characterName ]);
+    // load through the caller's own cache when it has one, so sheets it only browsed past never fill the window's.
+    const source = images ?? projectImagesFor(api);
+    return settleWhileCurrent(source.image('characters', characterName), image => setLoaded({ name: characterName, image }));
+  }, [ api, characterName, images ]);
 
   return loaded !== null && loaded.name === characterName
     ? loaded.image

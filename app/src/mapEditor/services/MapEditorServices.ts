@@ -1,7 +1,7 @@
 import { CHANNEL_NAMES, openBroadcastChannel, type ChannelFactory } from '../../core/infrastructure/messaging/MessageChannelLike.ts';
 import { pageWindowShell, type WindowShell } from '../../core/infrastructure/shell/WindowShell.ts';
 import { apiDocumentStore } from '../core/api/apiDocumentStore.ts';
-import { HttpMapEditorApi, type MapEditorApi } from '../core/api/MapEditorApi.ts';
+import { HttpMapEditorApi, type MapEditorApi, type StartTile } from '../core/api/MapEditorApi.ts';
 import { BlueprintCopyCounter } from '../core/blueprints/blueprintCopies.ts';
 import { BlueprintMapFollower, keepBlueprintMap } from '../core/blueprints/blueprintMapFollower.ts';
 import { holdBlueprintMap } from '../core/blueprints/blueprintMaps.ts';
@@ -37,6 +37,7 @@ import { lookAtDocument } from '../core/sync/lookAtDocument.ts';
 import { SharedFileChangeFeed, type LockManagerLike } from '../core/sync/SharedFileChangeFeed.ts';
 import { SyncPeer } from '../core/sync/SyncPeer.ts';
 import { SystemNamesFollower } from '../core/sync/SystemNamesFollower.ts';
+import { PlayerStartStore } from '../core/system/playerStart.ts';
 import { projectNamesOf } from '../views/commandList/commandListResources.ts';
 import { parseMapEditorView, type MapEditorView } from '../views/mapEditorViews.ts';
 import { wireCommandEditing } from './commandEditing.ts';
@@ -177,6 +178,13 @@ type MapEditorServices = {
   readonly pages: WindowPageRule;
 
   /**
+   * Where a new game starts, drawn as the party's leader, which the map it starts on marks in every view of the window.
+   * It is read with the party once the window starts, again whenever the project's System.json or Actors.json changes on
+   * disk, whichever window or app changed it, and again once this window sets the start itself.
+   */
+  readonly playerStart: PlayerStartStore;
+
+  /**
    * How far along the story the author asks every map in the window to show the game: the switches turned on and the
    * variables set, which the page rule judges every event's pages against in place of a fresh save's. It is never
    * written into the game's data. Like the clock, it is remembered between sessions for this project on this machine,
@@ -214,6 +222,17 @@ type MapEditorServices = {
    * @returns {Promise<EditorDocument>} The document.
    */
   openDocument(key: DocumentKey): Promise<EditorDocument>;
+
+  /**
+   * Moves where a new game starts to a tile, as the map's "Set player start here" asks: the three start settings go into
+   * System.json as the file stands, and nothing else does (see MapEditorApi#saveStart). Once written, the start is read
+   * again, so every map in this window marks the new tile at once; the other windows read it as the change reaches
+   * them on the change stream.
+   * @param {StartTile} start The map, and the tile on it.
+   * @returns {Promise<void>} Settles once written and read again; rejects with the server's reason when the write fails,
+   * or at once in a window with no server to write through.
+   */
+  setPlayerStart(start: StartTile): Promise<void>;
 
   /**
    * Settles a document's conflict the way the person chose: keep this window's copy, or take the other one (the
@@ -361,8 +380,10 @@ const createMapEditorServices = (environment: MapEditorEnvironment): MapEditorSe
   const catalog = new CommandCatalog();
   registerBuiltInCommands(catalog);
   const commandEditors = new CommandEditorRegistry();
-  const commandEditing = wireCommandEditing(api, catalog, commandEditors);
+
+  // the modules come first, so the editors are bound to the settings they add to Show Text.
   const modules = new PluginModuleRegistry(catalog);
+  const commandEditing = wireCommandEditing(api, catalog, commandEditors, modules);
 
   // the modules switch on from what the server reads, and switch on afresh when a config they read changes on disk.
   const activation = api === null
@@ -383,6 +404,7 @@ const createMapEditorServices = (environment: MapEditorEnvironment): MapEditorSe
   const blueprintCopies = new BlueprintCopyCounter({ hub, readNotes, sync });
   const clock = new WindowClock();
   const pages = new WindowPageRule(modules);
+  const playerStart = new PlayerStartStore();
   const preview = new WindowPreview();
   const remembered = new RememberedView(clock, preview);
 
@@ -403,14 +425,43 @@ const createMapEditorServices = (environment: MapEditorEnvironment): MapEditorSe
     : new SystemNamesFollower({ hub, sync }, projectNamesOf(api));
 
   /**
-   * Reads what a new game starts with for the page rule. A read that fails leaves the rule as it was, seating nobody
-   * before the first read lands, and is left for the next change rather than thrown.
+   * Reads what a new game starts with: the party, for the page rule, and where it starts, for the maps' start mark. A
+   * read that fails leaves both as they were, seating nobody and marking nothing before the first read lands, and is
+   * left for the next change rather than thrown.
+   * @returns {Promise<void>} Settles once read, or once the read failed; never rejects.
    */
-  const readNewGame = (): void =>
+  const readNewGame = (): Promise<void> =>
   {
-    api?.loadNewGame()
-      .then(save => pages.setSave(save))
+    if (api === null)
+    {
+      return Promise.resolve();
+    }
+
+    return api.loadNewGame()
+      .then(({ party, start }) =>
+      {
+        // the page rule judges by the party alone, and the maps mark the start.
+        pages.setSave({ party });
+        playerStart.setStart(start);
+      })
       .catch(() => undefined);
+  };
+
+  /**
+   * Moves where a new game starts (see {@link MapEditorServices.setPlayerStart}).
+   * @param {StartTile} start The map, and the tile on it.
+   * @returns {Promise<void>} Settles once written and read again.
+   */
+  const setPlayerStart = async (start: StartTile): Promise<void> =>
+  {
+    if (api === null)
+    {
+      throw new Error('No project server is running, so there is no game to set a start in.');
+    }
+
+    // the change stream tells every other window; this one reads it again straight away, so its maps never wait on it.
+    await api.saveStart(start);
+    await readNewGame();
   };
 
   // the change stream is shared by every window, and only exists with a server to stream from.
@@ -571,10 +622,12 @@ const createMapEditorServices = (environment: MapEditorEnvironment): MapEditorSe
     blueprintMaps,
     clock,
     pages,
+    playerStart,
     preview,
     landings,
     loadCommandResources: commandEditing.load,
     openDocument,
+    setPlayerStart,
     resolveConflict: (key: DocumentKey, choice: 'mine' | 'theirs') =>
     {
       const conflict = hub.conflict(key);
