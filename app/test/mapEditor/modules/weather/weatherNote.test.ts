@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OTHER_TAGS_MISREAD } from '../../../../src/mapEditor/core/properties/noteText.ts';
-import { readMapWeather, WEATHER_MISREAD, withWeatherPreset, withWeatherSuppressed } from '../../../../src/mapEditor/modules/weather/weatherNote.ts';
+import { readMapWeather, WEATHER_MISREAD, withWeatherIntensity, withWeatherPreset, withWeatherSuppressed } from '../../../../src/mapEditor/modules/weather/weatherNote.ts';
 
 /*
  * A map's weather lives in its note, among other plugins' tags and whatever else the author wrote there, and the editor
@@ -10,15 +10,17 @@ import { readMapWeather, WEATHER_MISREAD, withWeatherPreset, withWeatherSuppress
  * written, since the look is found by that name, case and all. That is the one shown and the one changed: a new look is
  * written over its name alone, the tag's own case and spacing kept; a map naming none gains a tag on a line of its own at
  * the end of the note; and no look at all takes every weather tag out, cleanly, since with the one the game reads gone it
- * would read another. Any opt-out anywhere keeps the map out of weather, whatever look it names, so opting out adds one
- * on a line of its own at the end, and opting back in takes every one out. A line added or taken out brings or takes the
- * note's own line break, Windows' pair included, and a tag the game's pattern does not read as a look or an opt-out is
- * no tag of either, so it stays exactly as written.
+ * would read another. The strength is found and written the same way, but read in any case, so a strength the game
+ * already reads, in capitals or not, is left as written; no strength takes every strength tag out, and the look keeps its
+ * middle one. Any opt-out anywhere keeps the map out of weather, whatever look it names, so opting out adds one on a line
+ * of its own at the end, and opting back in takes every one out. A line added or taken out brings or takes the note's
+ * own line break, Windows' pair included, and a tag the game's pattern does not read as a look, a strength or an opt-out
+ * is no tag of any, so it stays exactly as written.
  *
- * Every write is read back as the game reads it before it is handed on: the look and the opt-out must read exactly as
- * meant, the one the change is not about as it did, and the engine must read every other tag in the note as it did, so a
- * tag taken out or added beside a stray bracket, which would leave the game reading some other tag otherwise, is refused,
- * and so is a look whose tag the game would read as some other look, or as none.
+ * Every write is read back as the game reads it before it is handed on: the look, the strength and the opt-out must read
+ * exactly as meant, the ones the change is not about as they did, and the engine must read every other tag in the note
+ * as it did, so a tag taken out or added beside a stray bracket, which would leave the game reading some other tag
+ * otherwise, is refused, and so is a look whose tag the game would read as some other look, or as none.
  */
 describe('weatherNote', () =>
 {
@@ -41,18 +43,21 @@ describe('weatherNote', () =>
 
   describe('readMapWeather', () =>
   {
-    it('reads the look the game reads, whether the note opts out, and how many looks it names', () =>
+    it('reads the look and strength the game reads, whether the note opts out, its climate, and how many looks it names', () =>
     {
-      // Arrange: three looks, two of them sharing the last line, of which the game reads the first; and an opt-out
-      // naming no look.
-      const notes = [ '<weather:rain>\n<weather:snow> <weather:fog>', '<noToneChange>\n<noWeather>' ];
+      // Arrange: three looks, two of them sharing the last line naming any, of which the game reads the first, named
+      // heavy in capitals, in a climate; and an opt-out naming no look.
+      const notes = [ '<weather:rain>\n<weather:snow> <weather:fog>\n<weatherIntensity:Heavy>\n<climate:dreaming>', '<noToneChange>\n<noWeather>' ];
 
       // Act.
       const read = notes.map(readMapWeather);
 
       // Assert.
       expect(read)
-        .toStrictEqual([ { preset: 'snow', suppressed: false, tags: 3 }, { preset: null, suppressed: true, tags: 0 } ]);
+        .toStrictEqual([
+          { preset: 'snow', intensity: 'heavy', suppressed: false, climate: 'dreaming', tags: 3 },
+          { preset: null, intensity: null, suppressed: true, climate: null, tags: 0 },
+        ]);
     });
   });
 
@@ -182,7 +187,7 @@ describe('weatherNote', () =>
       // Assert.
       expect([ read, written ])
         .toStrictEqual([
-          { preset: null, suppressed: false, tags: 0 },
+          { preset: null, intensity: null, suppressed: false, climate: null, tags: 0 },
           [ '<weather:  rain>\n<weather :rain>\n<weather:rain >\n<weather:snow>', note ],
         ]);
     });
@@ -198,6 +203,32 @@ describe('weatherNote', () =>
       // Assert.
       expect(written)
         .toStrictEqual([ '<noWeather>\n<weather:snow>', '<noWeather>' ]);
+    });
+
+    it('keeps the strength the note names, whatever look it names, even with no look left to run at it', () =>
+    {
+      // Arrange: rain named heavy.
+      const note = '<weather:rain>\n<weatherIntensity:heavy>';
+
+      // Act.
+      const written = [ withWeatherPreset(note, 'snow'), withWeatherPreset(note, null) ];
+
+      // Assert.
+      expect(written)
+        .toStrictEqual([ '<weather:snow>\n<weatherIntensity:heavy>', '<weatherIntensity:heavy>' ]);
+    });
+
+    it('refuses a look taken out when the words left behind would name a strength the note did not', () =>
+    {
+      // Arrange: a look written inside a strength tag, which keeps the game from reading the strength.
+      const note = '<weatherIntensity:<weather:rain>heavy>';
+
+      // Act.
+      const refusal = outcome(() => withWeatherPreset(note, null));
+
+      // Assert.
+      expect(refusal)
+        .toBe(WEATHER_MISREAD);
     });
 
     it('refuses a look whose tag the game would read as some other look, or as none', () =>
@@ -242,19 +273,115 @@ describe('weatherNote', () =>
     });
   });
 
+  describe('withWeatherIntensity', () =>
+  {
+    it('adds a strength to a note naming none on a line of its own at the end, keeping the look and the opt-out', () =>
+    {
+      // Arrange: snow ending on a line break, and snow opted out ending on its last line.
+      const notes = [ '<noToneChange>\n<weather:snow>\n', '<weather:snow>\n<noWeather>' ];
+
+      // Act.
+      const written = notes.map(note => withWeatherIntensity(note, 'light'));
+
+      // Assert.
+      expect(written)
+        .toStrictEqual([ '<noToneChange>\n<weather:snow>\n<weatherIntensity:light>\n', '<weather:snow>\n<noWeather>\n<weatherIntensity:light>' ]);
+    });
+
+    it('writes a new strength over the strength alone, keeping the tag\'s own case and spacing and every other word of the line', () =>
+    {
+      // Arrange: a tag in capitals with a space after its colon, naming its strength in capitals, among words.
+      const note = '<weather:rain>\nit is <WEATHERINTENSITY: Heavy> out';
+
+      // Act.
+      const written = withWeatherIntensity(note, 'light');
+
+      // Assert.
+      expect(written)
+        .toBe('<weather:rain>\nit is <WEATHERINTENSITY: light> out');
+    });
+
+    it('writes over only the strength the game reads, among several', () =>
+    {
+      // Arrange: the game reads the first on the last line naming any, heavy.
+      const note = '<weatherIntensity:light>\n<weatherIntensity:heavy> <weatherIntensity:light>';
+
+      // Act.
+      const written = withWeatherIntensity(note, 'moderate');
+
+      // Assert.
+      expect(written)
+        .toBe('<weatherIntensity:light>\n<weatherIntensity:moderate> <weatherIntensity:light>');
+    });
+
+    it('leaves the note exactly as it is for the strength the game already reads, in any case, or for none on a note naming none', () =>
+    {
+      // Arrange: heavy written in capitals, and a look naming no strength.
+      const notes: [ string, string | null ][] = [ [ '<weather:rain>\n<weatherIntensity:Heavy>', 'heavy' ], [ '<weather:rain>\n', null ] ];
+
+      // Act.
+      const written = notes.map(([ note, intensity ]) => withWeatherIntensity(note, intensity));
+
+      // Assert.
+      expect(written)
+        .toStrictEqual([ '<weather:rain>\n<weatherIntensity:Heavy>', '<weather:rain>\n' ]);
+    });
+
+    it('takes the strength out with its line for none, and every other strength with it, since the game would read another', () =>
+    {
+      // Arrange: a single strength on a line of its own; and three strengths, two sharing a line, before a line of words.
+      const notes = [ '<weather:rain>\n<weatherIntensity:heavy>\n', '<weatherIntensity:light>\n<weatherIntensity:heavy> <weatherIntensity:light>\nwords' ];
+
+      // Act.
+      const written = notes.map(note => withWeatherIntensity(note, null));
+
+      // Assert.
+      expect(written)
+        .toStrictEqual([ '<weather:rain>\n', 'words' ]);
+    });
+
+    it('refuses a strength taken out when the words left behind would name a look the note did not', () =>
+    {
+      // Arrange: a strength written inside a weather tag, which keeps the game from reading the tag as a look.
+      const note = '<weather:<weatherIntensity:heavy>rain>';
+
+      // Act.
+      const refusal = outcome(() => withWeatherIntensity(note, null));
+
+      // Assert.
+      expect(refusal)
+        .toBe(WEATHER_MISREAD);
+    });
+
+    it('refuses a strength added after a stray bracket that would swallow it, and one taken out from under one', () =>
+    {
+      // Arrange: a bracket opened and never closed at the note's end; and one whose tag runs on to swallow the strength's
+      // line, ahead of the tag saying the map has no sky.
+      const open = 'the gate <foo:';
+      const swallowing = '<foo:\n<weatherIntensity:heavy>\n<noToneChange>';
+
+      // Act.
+      const refusals = [ outcome(() => withWeatherIntensity(open, 'heavy')), outcome(() => withWeatherIntensity(swallowing, null)) ];
+
+      // Assert.
+      expect(refusals)
+        .toStrictEqual([ OTHER_TAGS_MISREAD, OTHER_TAGS_MISREAD ]);
+    });
+  });
+
   describe('withWeatherSuppressed', () =>
   {
-    it('opts a map out with a tag on a line of its own at the end, keeping the look it names', () =>
+    it('opts a map out with a tag on a line of its own at the end, keeping the look and strength it names', () =>
     {
       // Arrange.
-      const note = '<noToneChange>\n<weather:rain>\n';
+      const note = '<noToneChange>\n<weather:rain>\n<weatherIntensity:heavy>\n';
 
       // Act.
       const written = withWeatherSuppressed(note, true);
 
       // Assert.
       expect(written)
-        .toBe('<noToneChange>\n<weather:rain>\n<noWeather>\n');
+        .toBe('<noToneChange>\n<weather:rain>\n<weatherIntensity:heavy>\n<noWeather>\n');
     });
 
     it('opts a map back in by taking every opt-out out, in any case, since any one would keep it out', () =>

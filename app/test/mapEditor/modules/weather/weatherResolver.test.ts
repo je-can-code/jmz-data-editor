@@ -6,9 +6,10 @@ import type { WeatherDeclaration } from '../../../../src/mapEditor/modules/weath
  * A map's weather is decided as MapWeatherResolver#resolve decides it, in J-Weather's own order: an opt-out shows
  * nothing whatever the sky does; a look the map names shows wherever it was named; a map naming none under a roof shows
  * nothing; and one naming none under open sky shows whatever the sky is doing, which with nothing driving a sky, as with
- * J-Weather on its own and in the editor until a sky is picked, is nothing at all. A named look runs at the sky's
- * strength under open sky, bent through the map's climate as J-Weather-Time bends it, and at its middle rung under a
- * roof or with no sky driven; a map naming no look takes the sky's own strength, whatever climate it names. Two
+ * J-Weather on its own and in the editor until a sky is picked, is nothing at all. A named look runs at the strength the
+ * map names, or at its middle rung when it names none, whatever the sky is doing, so nothing about an authored place is
+ * left to the sky's roll; only a climate, under open sky with a sky driven, has it answer the sky instead, and only while
+ * the map names no strength. A map naming no look takes the sky's own strength, whatever climate it names. Two
  * resolutions are the same weather when their look and strength are, nothing being the same as nothing.
  */
 describe('weatherResolver', () =>
@@ -25,7 +26,7 @@ describe('weatherResolver', () =>
    * @param {Partial<WeatherDeclaration>} said What the note says beyond nothing.
    * @returns {WeatherDeclaration} The declaration.
    */
-  const declared = (said: Partial<WeatherDeclaration>): WeatherDeclaration => ({ suppressed: false, preset: null, hasSky: true, climate: null, ...said });
+  const declared = (said: Partial<WeatherDeclaration>): WeatherDeclaration => ({ suppressed: false, preset: null, intensity: null, hasSky: true, climate: null, ...said });
 
   describe('resolveWeather', () =>
   {
@@ -56,7 +57,7 @@ describe('weatherResolver', () =>
         .toStrictEqual([ { preset: 'motes', intensity: 'moderate' }, { preset: 'rain', intensity: 'moderate' } ]);
     });
 
-    it('runs a look a map names at the sky\'s strength under open sky', () =>
+    it('holds a look a map names at its middle strength under open sky, whatever strength the sky is at', () =>
     {
       // Arrange: an outdoor map naming rain under a heavy clear sky.
       const declaration = declared({ preset: 'rain' });
@@ -64,9 +65,23 @@ describe('weatherResolver', () =>
       // Act.
       const weather = resolveWeather(declaration, SKY);
 
-      // Assert: the map's own look, the sky's strength.
+      // Assert: the map's own look, at its own strength rather than the sky's.
       expect(weather)
-        .toStrictEqual({ preset: 'rain', intensity: 'heavy' });
+        .toStrictEqual({ preset: 'rain', intensity: 'moderate' });
+    });
+
+    it('runs a look at the strength the map names, under open sky and under a roof alike', () =>
+    {
+      // Arrange: snow named light outdoors under a heavy sky, and motes named heavy in a cave with no sky driven.
+      const field = declared({ preset: 'snow', intensity: 'light' });
+      const cave = declared({ preset: 'motes', intensity: 'heavy', hasSky: false });
+
+      // Act.
+      const weathers = [ resolveWeather(field, SKY), resolveWeather(cave, null) ];
+
+      // Assert.
+      expect(weathers)
+        .toStrictEqual([ { preset: 'snow', intensity: 'light' }, { preset: 'motes', intensity: 'heavy' } ]);
     });
 
     it('shows the sky\'s weather on an outdoor map naming none, and nothing with no sky driven', () =>
@@ -112,10 +127,11 @@ describe('weatherResolver', () =>
 
   describe('intensityFor', () =>
   {
-    it('follows the sky only where the sky can be seen and something drives it', () =>
+    it('runs at the strength the map names, and at the middle one when it names none, never at the sky\'s', () =>
     {
-      // Arrange: open sky with a sky, a roof with a sky, and open sky with none.
+      // Arrange: rain named light under a heavy sky, rain naming no strength under it, under a roof, and with none driven.
       const cases: [ WeatherDeclaration, typeof SKY | null ][] = [
+        [ declared({ preset: 'rain', intensity: 'light' }), SKY ],
         [ declared({ preset: 'rain' }), SKY ],
         [ declared({ preset: 'rain', hasSky: false }), SKY ],
         [ declared({ preset: 'rain' }), null ],
@@ -126,17 +142,18 @@ describe('weatherResolver', () =>
 
       // Assert.
       expect(intensities)
-        .toStrictEqual([ 'heavy', 'moderate', 'moderate' ]);
+        .toStrictEqual([ 'light', 'moderate', 'moderate', 'moderate' ]);
     });
 
-    it('bends the sky\'s strength through a climate the config holds, and only under open sky with a sky driven', () =>
+    it('answers the sky through a climate the config holds, only under open sky with a sky driven, and only with no strength named', () =>
     {
-      // Arrange: a dreaming place under the sky, the same under a roof, the same with no sky driven, and a place naming
-      // no climate, each naming fog.
+      // Arrange: a dreaming place under the sky, the same under a roof, the same with no sky driven, the same naming a
+      // strength, and a place naming no climate, each naming fog.
       const cases: [ WeatherDeclaration, typeof SKY | null ][] = [
         [ declared({ preset: 'fog', climate: 'dreaming' }), SKY ],
         [ declared({ preset: 'fog', climate: 'dreaming', hasSky: false }), SKY ],
         [ declared({ preset: 'fog', climate: 'dreaming' }), null ],
+        [ declared({ preset: 'fog', climate: 'dreaming', intensity: 'heavy' }), SKY ],
         [ declared({ preset: 'fog' }), SKY ],
       ];
 
@@ -145,7 +162,7 @@ describe('weatherResolver', () =>
 
       // Assert.
       expect(intensities)
-        .toStrictEqual([ 'light', 'moderate', 'moderate', 'heavy' ]);
+        .toStrictEqual([ 'light', 'moderate', 'moderate', 'heavy', 'moderate' ]);
     });
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { QuickOption } from '../../../../src/mapEditor/core/eventKinds/quickFields.ts';
 import type { JsonValue } from '../../../../src/mapEditor/core/model/json.ts';
 import { MapDocument } from '../../../../src/mapEditor/core/model/MapDocument.ts';
 import type { ConfigRead } from '../../../../src/mapEditor/core/modules/PluginModule.ts';
@@ -17,18 +18,20 @@ import { addedWrongly, cutWrongly } from '../../support/noteShapes.ts';
  * A map's weather settings, held against every map the game ships.
  *
  * Writing a note in place is only worth anything if it is right on the notes people actually wrote: a look alone, a look
- * after the tag saying a map has no sky, a look after a darkness, an opt-out beside both, notes ending on a line break
- * and notes that do not. So this reads every shipped map's note, and the project's own config.weather.json for the
- * looks, straight from the game's files, never writing to them, and holds three promises over each note.
+ * after the tag saying a map has no sky, a look after a darkness, a look named at a strength, an opt-out beside them,
+ * notes ending on a line break and notes that do not. So this reads every shipped map's note, and the project's own
+ * config.weather.json for the looks, straight from the game's files, never writing to them, and holds three promises
+ * over each note.
  *
- * Writing either setting back with the value it shows leaves the note exactly as it was, so opening Map Properties never
+ * Writing any setting back with the value it shows leaves the note exactly as it was, so opening Map Properties never
  * changes a map by itself.
  *
- * Every change reads back, as J-Weather reads it, as exactly the value written, with the other setting and the map's sky
- * as they were, and the engine reads every other tag in the note as it did; every other character of the note stays
- * exactly as written. A look written over changes only its name, a tag added is a line of its own after the note's last
- * line, with one line break before it and nothing else new, and a tag taken out goes with its line and one line break
- * and nothing else.
+ * Every change reads back, as J-Weather reads it, as exactly the value written, with the other settings and the map's
+ * sky as they were, and the engine reads every other tag in the note as it did; every other character of the note stays
+ * exactly as written. A look or strength written over changes only its name, a tag added is a line of its own after the
+ * note's last line, with one line break before it and nothing else new, and a tag taken out goes with its line and one
+ * line break and nothing else. Picking the strength a map holds with none named, Moderate, or its climate's say where
+ * it names a climate, takes the strength out rather than spelling it out.
  *
  * And every change round-trips: writing the old value back puts back the note byte for byte, except where the change
  * took a tag out, when it comes back on a line of its own at the end, reading as it did.
@@ -80,6 +83,11 @@ const source = weatherSettingsSource({ current: () => READ, request: () => undef
 const WEATHER_LINE = /^<weather: ?[a-zA-Z][a-zA-Z0-9_-]*>$/iu;
 
 /**
+ * A strength tag alone on its line, as every shipped map writes one.
+ */
+const INTENSITY_LINE = /^<weatherIntensity: ?(light|moderate|heavy)>$/iu;
+
+/**
  * The opt-out, as every shipped map writes it.
  */
 const NO_WEATHER_LINE = '<noWeather>';
@@ -108,13 +116,14 @@ const written = (note: string, key: string, value: JsonValue): string =>
 };
 
 /**
- * Finds a note's weather tag line, which every shipped map writes alone on its line, if it has one.
+ * Finds the line of a note holding a tag of a kind, which every shipped map writes alone on its line, if it has one.
  * @param {string} note The note.
+ * @param {RegExp} tagLine The tag alone on a line.
  * @returns {string | null} The line, or null when the note has none.
  */
-const weatherLineOf = (note: string): string | null =>
+const lineOf = (note: string, tagLine: RegExp): string | null =>
 {
-  return note.split(/\r\n|\n|\r/u).find(line => WEATHER_LINE.test(line)) ?? null;
+  return note.split(/\r\n|\n|\r/u).find(line => tagLine.test(line)) ?? null;
 };
 
 /**
@@ -126,7 +135,7 @@ const lookProblems = (map: ShippedNote): { checked: number; problems: string[] }
 {
   const { where, note } = map;
   const was = readMapWeather(note);
-  const line = weatherLineOf(note);
+  const line = lineOf(note, WEATHER_LINE);
   const other = LOOKS.find(look => look !== was.preset) as string;
   const values = was.preset === null ? [ other ] : [ other, '' ];
   const problems = values.flatMap(value =>
@@ -158,6 +167,68 @@ const lookProblems = (map: ShippedNote): { checked: number; problems: string[] }
     // writing the old look back puts back the bytes, unless the tag went, when it comes back reading as it did.
     const roundTrip = line !== null && value === ''
       ? readMapWeather(back).preset === was.preset && addedWrongly(after, back, `<weather:${was.preset as string}>`) === null
+      : back === note;
+    return [
+      ...(reads ? [] : [ `${label}: reads back as ${JSON.stringify(now)}` ]),
+      ...(shape === null ? [] : [ `${label}: ${shape}` ]),
+      ...(roundTrip ? [] : [ `${label}: written back as ${JSON.stringify(back)}` ]),
+    ];
+  });
+
+  return { checked: values.length, problems };
+};
+
+/**
+ * Checks every change to how hard a map's look comes down, on each map naming a look: every strength the setting offers
+ * besides the one it shows. The one a map holds with none named, Moderate, or its climate's say where it names a climate,
+ * takes the strength out; any other is written.
+ * @param {ShippedNote} map The map.
+ * @returns {{ checked: number, problems: string[] }} How many changes were checked, and what went wrong.
+ */
+const intensityProblems = (map: ShippedNote): { checked: number; problems: string[] } =>
+{
+  const { where, note } = map;
+  const field = fieldsOf(note).get('weather.intensity');
+  if (field === undefined)
+  {
+    return { checked: 0, problems: [] };
+  }
+
+  const was = readMapWeather(note);
+  const line = lineOf(note, INTENSITY_LINE);
+  const { options } = field.control as { options: readonly QuickOption[] };
+  const values = options.map(option => option.value).filter(value => value !== field.value);
+  const problems = values.flatMap(value =>
+  {
+    const label = `${where} intensity ${JSON.stringify(value)}`;
+    const takesOut = was.climate === null ? value === 'moderate' : value === '';
+    const after = written(note, 'weather.intensity', value);
+    const now = readMapWeather(after);
+    const back = written(after, 'weather.intensity', field.value);
+    const reads = now.intensity === (takesOut ? null : value)
+      && now.preset === was.preset
+      && now.suppressed === was.suppressed
+      && skyFollowsClock(after) === skyFollowsClock(note)
+      && keepsOtherMeta(note, after, key => key.toLowerCase() === 'weatherintensity');
+
+    // a strength's word alone is written over, a tag added sits on a line of its own at the end, and one taken out goes whole.
+    let shape: string | null = null;
+    if (line !== null && takesOut === false)
+    {
+      shape = after === note.replace(line, `${line.slice(0, line.length - 1 - (was.intensity as string).length)}${value}>`) ? null : `${note} became ${after}`;
+    }
+    else if (line !== null)
+    {
+      shape = cutWrongly(note, after, line);
+    }
+    else
+    {
+      shape = addedWrongly(note, after, `<weatherIntensity:${value}>`);
+    }
+
+    // writing the old strength back puts back the bytes, unless the tag went, when it comes back reading as it did.
+    const roundTrip = line !== null && takesOut
+      ? readMapWeather(back).intensity === was.intensity && addedWrongly(after, back, `<weatherIntensity:${was.intensity as string}>`) === null
       : back === note;
     return [
       ...(reads ? [] : [ `${label}: reads back as ${JSON.stringify(now)}` ]),
@@ -218,22 +289,23 @@ describe.skipIf(project === null)('every shipped map\'s weather', () =>
       .filter(field => field.write(field.value).note !== note)
       .map(field => `${where} ${field.key}`));
 
-    // Assert: hundreds of maps, dozens naming a look and dozens opting out, a config listing several looks, and not one
-    // note changed.
+    // Assert: hundreds of maps, dozens naming a look and dozens opting out, several naming a strength, a config listing
+    // several looks, and not one note changed.
     expect([
       maps.length > 380,
       maps.filter(({ weather }) => weather.preset !== null).length > 75,
       maps.filter(({ weather }) => weather.suppressed).length > 30,
+      maps.filter(({ weather }) => weather.intensity !== null).length > 5,
       LOOKS.length > 5,
       changed,
     ])
-      .toStrictEqual([ true, true, true, true, [] ]);
+      .toStrictEqual([ true, true, true, true, true, [] ]);
   });
 
   it('writes every change in place, reads it back as written with every other tag as it was, and round-trips it', () =>
   {
-    // Arrange: every map, and each of its two settings.
-    const checks = [ lookProblems, optOutProblems ];
+    // Arrange: every map, and each of its three settings.
+    const checks = [ lookProblems, intensityProblems, optOutProblems ];
 
     // Act.
     const results = shipped.flatMap(map => checks.map(check => check(map)));

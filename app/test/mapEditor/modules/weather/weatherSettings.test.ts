@@ -10,10 +10,18 @@ import { WEATHER_SKY, weatherLooksIn, weatherSettingsSource } from '../../../../
 import { buildMapJson } from '../../support/fixtures.ts';
 
 /*
- * A map's weather settings, as Map Properties shows them while J-Weather is on: the look the map shows, and whether it
- * opts out of weather altogether, each read from the note exactly as J-Weather reads it on arrival and each written back
- * into the note in place (the note writer's own tests hold how). The settings show what the game will do: a note opting
- * out and naming a look shows both, and says under the look that it never shows, since the opt-out outranks it.
+ * A map's weather settings, as Map Properties shows them while J-Weather is on: the look the map shows, how hard it comes
+ * down, and whether it opts out of weather altogether, each read from the note exactly as J-Weather reads it on arrival
+ * and each written back into the note in place (the note writer's own tests hold how). The settings show what the game
+ * will do: a note opting out and naming a look shows both, and says under the look that it never shows, since the
+ * opt-out outranks it.
+ *
+ * How hard the look comes down is offered only while the map names a look, lightest first. A map naming no strength runs
+ * its look at the middle one, so it shows as Moderate, and picking Moderate takes the strength away rather than spelling
+ * out what the game does anyway. A map naming a climate leaves its strength to the climate until one is picked, so it
+ * offers the climate's say as well, which is what takes the strength away there, and Moderate holds the look at the
+ * middle strength against the climate. Writing back the strength shown never changes the note, a spelled-out Moderate
+ * included.
  *
  * The looks are listed from config.weather.json, in the order it holds them and named exactly as J-Weather finds them,
  * case and all, beside a choice naming none. The config's own notes, such as _comment_faces, are never listed, nor is any
@@ -109,6 +117,33 @@ describe('weatherSettings', () =>
   const looks = (...names: string[]) => ({
     kind: 'select',
     options: [ { value: '', label: 'None of its own' }, ...names.map(name => ({ value: name, label: name })) ],
+  });
+
+  /**
+   * What the intensity says under it on a map naming no climate.
+   */
+  const STEADY_HINT = 'How hard it comes down here, whatever the sky is doing.';
+
+  /**
+   * What the intensity says under it on a map naming a climate.
+   */
+  const CLIMATE_HINT = 'Its climate decides how hard it comes down until a strength is picked.';
+
+  /**
+   * The intensity as the section shows it on a map naming no climate.
+   * @param {string} value The strength it shows.
+   * @returns {Omit<MapPropertyField, 'write'>} The setting.
+   */
+  const intensity = (value: string): Omit<MapPropertyField, 'write'> => ({
+    key: 'weather.intensity',
+    label: 'Intensity',
+    control: {
+      kind: 'select',
+      options: [ { value: 'light', label: 'Light' }, { value: 'moderate', label: 'Moderate' }, { value: 'heavy', label: 'Heavy' } ],
+    },
+    value,
+    step: 'Change weather',
+    hint: STEADY_HINT,
   });
 
   describe('weatherLooksIn', () =>
@@ -229,7 +264,73 @@ describe('weatherSettings', () =>
             step: 'Change weather',
             hint: 'No weather is ticked, so this never shows.',
           },
+          intensity('moderate'),
           optOut(true),
+        ]);
+    });
+
+    it('offers a map naming a look its intensity, at Moderate while the note names none, and at the one it names', () =>
+    {
+      // Arrange: snow naming no strength, and rain named heavy in capitals.
+      const maps = [ mapNoted('<weather:snow>'), mapNoted('<weather:rain>\n<weatherIntensity:Heavy>') ];
+
+      // Act.
+      const shownIntensities = maps.map(map => shown(weatherSettingsSource(held(READ), noReaders)(map).fields[1]));
+
+      // Assert.
+      expect(shownIntensities)
+        .toStrictEqual([ intensity('moderate'), intensity('heavy') ]);
+    });
+
+    it('writes an intensity in place, takes it away for Moderate, and leaves the note as it is for the one it shows', () =>
+    {
+      // Arrange: snow naming no strength, rain named heavy, and rain spelling out the middle strength.
+      const [ bare, named, spelled ] = [ '<weather:snow>', '<weather:rain>\n<weatherIntensity:heavy>\n', '<weather:rain>\n<weatherIntensity:moderate>' ]
+        .map(note => weatherSettingsSource(held(READ), noReaders)(mapNoted(note)).fields[1]);
+
+      // Act.
+      const written = [ bare.write('light'), named.write('light'), named.write('moderate'), spelled.write('moderate') ];
+
+      // Assert.
+      expect(written)
+        .toStrictEqual([
+          { note: '<weather:snow>\n<weatherIntensity:light>' },
+          { note: '<weather:rain>\n<weatherIntensity:light>\n' },
+          { note: '<weather:rain>\n' },
+          { note: '<weather:rain>\n<weatherIntensity:moderate>' },
+        ]);
+    });
+
+    it('leaves a map naming a climate to its climate until a strength is picked, holding Moderate against it', () =>
+    {
+      // Arrange: fog in a climate naming no strength, and the same named heavy.
+      const [ bare, named ] = [ '<weather:fog>\n<climate:dreaming>', '<weather:fog>\n<climate:dreaming>\n<weatherIntensity:heavy>' ]
+        .map(note => weatherSettingsSource(held(READ), noReaders)(mapNoted(note)).fields[1]);
+
+      // Act.
+      const written = [ bare.write('moderate'), named.write('') ];
+
+      // Assert: the climate's say first, which takes the strength away; Moderate is written out.
+      expect([ shown(bare), named.value, written ])
+        .toStrictEqual([
+          {
+            key: 'weather.intensity',
+            label: 'Intensity',
+            control: {
+              kind: 'select',
+              options: [
+                { value: '', label: 'Set by its climate' },
+                { value: 'light', label: 'Light' },
+                { value: 'moderate', label: 'Moderate' },
+                { value: 'heavy', label: 'Heavy' },
+              ],
+            },
+            value: '',
+            step: 'Change weather',
+            hint: CLIMATE_HINT,
+          },
+          'heavy',
+          [ { note: '<weather:fog>\n<climate:dreaming>\n<weatherIntensity:moderate>' }, { note: '<weather:fog>\n<climate:dreaming>' } ],
         ]);
     });
 
@@ -280,7 +381,7 @@ describe('weatherSettings', () =>
     {
       // Arrange.
       const map = mapNoted('<noToneChange>\n<weather:rain>\n');
-      const [ look, none ] = weatherSettingsSource(held(READ), noReaders)(map).fields;
+      const [ look, , none ] = weatherSettingsSource(held(READ), noReaders)(map).fields;
 
       // Act.
       const written = [ look.write('fog'), look.write(''), none.write(true) ];
@@ -304,7 +405,7 @@ describe('weatherSettings', () =>
       const [ alone, after ] = sources.map(source => source(cave).fields);
 
       // Assert: the cave given its sky back loses the tag and keeps its look.
-      expect([ shown(alone[2]), alone[2].write(true), after.map(field => field.key) ])
+      expect([ shown(alone[3]), alone[3].write(true), after.map(field => field.key) ])
         .toStrictEqual([
           {
             key: 'weather.sky',
@@ -312,10 +413,10 @@ describe('weatherSettings', () =>
             control: { kind: 'check' },
             value: false,
             step: 'Change sky',
-            hint: 'The sky\'s weather reaches this map. Untick it for interiors and caves, which have no sky.',
+            hint: 'The sky\'s weather reaches this map whenever it has no look of its own. Untick it for interiors and caves, which have no sky.',
           },
           { note: '<weather:motes>' },
-          [ 'weather.look', 'weather.none' ],
+          [ 'weather.look', 'weather.intensity', 'weather.none' ],
         ]);
     });
 
@@ -327,20 +428,25 @@ describe('weatherSettings', () =>
       const source = weatherSettingsSource(held(READ), noReaders);
       const noteIn = () => hub.map('map:1').property('note');
 
-      // Act: a look, then the opt-out, then both undone.
-      const steps = [ editModuleProperty(hub, 1, source, 'weather.look', 'rain'), editModuleProperty(hub, 1, source, 'weather.none', true) ];
+      // Act: a look, its intensity, then the opt-out, then all three undone.
+      const steps = [
+        editModuleProperty(hub, 1, source, 'weather.look', 'rain'),
+        editModuleProperty(hub, 1, source, 'weather.intensity', 'heavy'),
+        editModuleProperty(hub, 1, source, 'weather.none', true),
+      ];
       const changed = noteIn();
-      hub.undo(mapHistoryKey(1));
-      const once = noteIn();
-      hub.undo(mapHistoryKey(1));
+      const undone = [ 0, 1, 2 ].map(() =>
+      {
+        hub.undo(mapHistoryKey(1));
+        return noteIn();
+      });
 
       // Assert.
-      expect([ steps.map(step => step?.label), changed, once, noteIn() ])
+      expect([ steps.map(step => step?.label), changed, undone ])
         .toStrictEqual([
-          [ 'Change weather', 'Change weather' ],
-          '<noToneChange>\n<weather:rain>\n<noWeather>',
-          '<noToneChange>\n<weather:rain>',
-          '<noToneChange>',
+          [ 'Change weather', 'Change weather', 'Change weather' ],
+          '<noToneChange>\n<weather:rain>\n<weatherIntensity:heavy>\n<noWeather>',
+          [ '<noToneChange>\n<weather:rain>\n<weatherIntensity:heavy>', '<noToneChange>\n<weather:rain>', '<noToneChange>' ],
         ]);
     });
 

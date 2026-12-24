@@ -5,14 +5,15 @@ import { climateFor, climateIntensity, climatesFrom, NO_CLIMATES } from '../../.
 import type { WeatherDeclaration } from '../../../../src/mapEditor/modules/weather/weatherTags.ts';
 
 /*
- * A place with a climate answers the sky rather than following it, as J-Weather-Time bends the sky's strength for a map
- * naming a look (ClimateCurves.apply). No Chef Adventure map names a climate yet, so these hold the plugin's rules on
- * their own: under a roof, or with no sky driven, the strength stands as J-Weather gave it; a map naming no climate, or
- * one the config does not know, follows the sky. A climate answers by the sky's condition first, since how clear the
- * sky is is no amount, then by the strength, then by its own default, and with nothing to say the sky's strength stands.
- * A table says nothing for a key it lacks or holds nothing under, and whatever it does say is read as the strength's
- * name, as J-Weather then looks it up among a look's strengths. Names are found as the config holds them, never among
- * what every object holds by birth, and the climates block is read only as a table.
+ * A place with a climate answers the sky rather than holding steady, as J-Weather-Time has a look a map names answer it
+ * (ClimateCurves.apply). No Chef Adventure map names a climate yet, so these hold the plugin's rules on their own: a
+ * strength the map names outranks its climate; under a roof, or with no sky driven, there is no sky to answer; and a map
+ * naming no climate, or one the config does not know, holds the strength J-Weather settled on from its note. A climate
+ * answers by the sky's condition first, since how clear the sky is is no amount, then by the sky's own strength, never the
+ * steady one, then by its own default, and with nothing to say the sky's strength stands. A table says nothing for a key
+ * it lacks or holds nothing under, and whatever it does say is read as the strength's name, as J-Weather then looks it up
+ * among a look's strengths. Names are found as the config holds them, never among what every object holds by birth, and
+ * the climates block is read only as a table.
  */
 describe('climateCurves', () =>
 {
@@ -37,7 +38,7 @@ describe('climateCurves', () =>
    * @param {Partial<WeatherDeclaration>} said What the note says beyond that.
    * @returns {WeatherDeclaration} The declaration.
    */
-  const fogIn = (said: Partial<WeatherDeclaration>): WeatherDeclaration => ({ suppressed: false, preset: 'fog', hasSky: true, climate: 'dreaming', ...said });
+  const fogIn = (said: Partial<WeatherDeclaration>): WeatherDeclaration => ({ suppressed: false, preset: 'fog', intensity: null, hasSky: true, climate: 'dreaming', ...said });
 
   describe('climatesFrom and climateFor', () =>
   {
@@ -73,40 +74,55 @@ describe('climateCurves', () =>
   {
     it('answers the sky by its condition, so the forest is foggiest under a clear sky and lightest under rain', () =>
     {
-      // Arrange: a light clear sky, and a heavy rain.
+      // Arrange: a light clear sky, and a heavy rain, over fog J-Weather held at its middle strength.
       const skies = [ skyOf('clear', 'light'), skyOf('rain', 'heavy') ];
 
       // Act.
-      const strengths = skies.map(sky => climateIntensity(fogIn({}), sky, sky.intensity, { dreaming: DREAMING }));
+      const strengths = skies.map(sky => climateIntensity(fogIn({}), sky, 'moderate', { dreaming: DREAMING }));
 
       // Assert.
       expect(strengths)
         .toStrictEqual([ 'heavy', 'light' ]);
     });
 
-    it('lets the strength stand under a roof, with no sky driven, and in a place naming no climate or one the config lacks', () =>
+    it('holds the strength J-Weather settled on under a roof, with no sky driven, and in a place naming no climate or one the config lacks', () =>
     {
-      // Arrange: under a roof at the sheltered strength, with no sky at it, naming none, and naming one unknown.
+      // Arrange: under a roof, with no sky at it, naming none, and naming one unknown, each held at the middle strength
+      // under a light clear sky, which the forest's climate would answer heavily.
       const sky = skyOf('clear', 'light');
-      const asks: [ WeatherDeclaration, SkyWeather | null, string ][] = [
-        [ fogIn({ hasSky: false }), sky, 'moderate' ],
-        [ fogIn({}), null, 'moderate' ],
-        [ fogIn({ climate: null }), sky, 'light' ],
-        [ fogIn({ climate: 'waking' }), sky, 'light' ],
+      const asks: [ WeatherDeclaration, SkyWeather | null ][] = [
+        [ fogIn({ hasSky: false }), sky ],
+        [ fogIn({}), null ],
+        [ fogIn({ climate: null }), sky ],
+        [ fogIn({ climate: 'waking' }), sky ],
       ];
 
       // Act.
-      const strengths = asks.map(([ declaration, given, strength ]) => climateIntensity(declaration, given, strength, { dreaming: DREAMING }));
+      const strengths = asks.map(([ declaration, given ]) => climateIntensity(declaration, given, 'moderate', { dreaming: DREAMING }));
 
-      // Assert.
+      // Assert: neither the sky's light nor the climate's heavy.
       expect(strengths)
-        .toStrictEqual([ 'moderate', 'moderate', 'light', 'light' ]);
+        .toStrictEqual([ 'moderate', 'moderate', 'moderate', 'moderate' ]);
     });
 
-    it('answers by the strength where its condition table says nothing, then by its default, then lets the sky\'s stand', () =>
+    it('lets a strength the map named outrank its climate', () =>
+    {
+      // Arrange: fog named light in the forest, under a moderate clear sky, which its climate would answer heavily.
+      const declaration = fogIn({ intensity: 'light' });
+
+      // Act.
+      const strength = climateIntensity(declaration, skyOf('clear', 'moderate'), 'light', { dreaming: DREAMING });
+
+      // Assert.
+      expect(strength)
+        .toBe('light');
+    });
+
+    it('answers by the sky\'s strength where its condition table says nothing, then by its default, then lets the sky\'s stand', () =>
     {
       // Arrange: a climate answering clear by condition and heavy skies by strength, with a default; the same without a
-      // default; one saying nothing under clear; and one answering only by strength.
+      // default; one saying nothing under clear; and one answering only by strength; each over fog J-Weather held at its
+      // middle strength, which is never the strength looked up.
       const climates = {
         byBoth: { byType: { clear: 'heavy' }, byIntensity: { heavy: 'light' }, default: 'moderate' },
         bare: { byType: { clear: 'heavy' } },
@@ -124,7 +140,7 @@ describe('climateCurves', () =>
       ];
 
       // Act.
-      const strengths = asks.map(([ climate, sky ]) => climateIntensity(fogIn({ climate }), sky, sky.intensity, climates));
+      const strengths = asks.map(([ climate, sky ]) => climateIntensity(fogIn({ climate }), sky, 'moderate', climates));
 
       // Assert.
       expect(strengths)

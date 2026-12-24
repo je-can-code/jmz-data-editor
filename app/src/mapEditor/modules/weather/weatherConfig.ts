@@ -9,8 +9,8 @@ type RawKnobs = Readonly<Record<string, JsonValue | undefined>>;
 
 /**
  * J-Weather's config as the server serves it, as far as drawing goes: every motion by name, every look by name, each
- * with its ladder of intensities, and the climates J-Weather-Time bends the sky's strength through, as the file holds
- * them, if it holds any.
+ * with its ladder of intensities, and the climates through which J-Weather-Time has a place answer the sky, as the file
+ * holds them, if it holds any.
  */
 type WeatherConfigFile = {
   readonly motions: Readonly<Record<string, RawKnobs>>;
