@@ -9,7 +9,7 @@ import type { MapEditorApi } from '../../../../src/mapEditor/core/api/MapEditorA
 import type { CommandField } from '../../../../src/mapEditor/core/commands/catalogTypes.ts';
 import type { DatabaseNamesJson } from '../../../../src/mapEditor/core/commandList/databaseNames.ts';
 import type { JsonValue } from '../../../../src/mapEditor/core/model/json.ts';
-import type { SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
+import { MapEventsContext, type SoundPlayer } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
 import { FieldControl, isWideField } from '../../../../src/mapEditor/views/commandList/FieldControl.tsx';
 import { createWindowTelling, WindowTellingContext } from '../../../../src/mapEditor/views/windowTelling.ts';
 
@@ -234,6 +234,29 @@ describe('FieldControl', () =>
       .toStrictEqual([ 'Player', 'This Event', 'Another event' ]);
   });
 
+  it('offers every event of the map by name in one list when the command\'s list is on a map', () =>
+  {
+    // Arrange: a field that starts at this event, as Set Event Location's does, in a list on a map of two events.
+    const onChange = vi.fn<(value: JsonValue) => void>();
+    const events = [ { id: 1, label: '001 (03,04) - Bath door' }, { id: 3, label: '003 (05,04) - Lantern' } ];
+    render(
+      <WindowTellingContext.Provider value={createWindowTelling()}>
+        <MapEventsContext.Provider value={events}>
+          <FieldControl field={{ key: 'character', label: 'Event', param: [ 0 ], kind: 'event', min: 0 }} value={0} onChange={onChange} names={null} api={null} playSound={vi.fn<SoundPlayer>()}/>
+        </MapEventsContext.Provider>
+      </WindowTellingContext.Provider>
+    );
+    fireEvent.mouseDown(screen.getByLabelText('Event'));
+    const offered = screen.getAllByRole('option').map(option => option.textContent);
+
+    // Act.
+    fireEvent.click(screen.getByRole('option', { name: /Lantern/u }));
+
+    // Assert: the player is left out, as the field leaves it out.
+    expect([ offered, onChange.mock.calls ])
+      .toStrictEqual([ [ 'This Event', '001 (03,04) - Bath door', '003 (05,04) - Lantern' ], [ [ 3 ] ] ]);
+  });
+
   it('edits a sound\'s name and volume, and plays it as the game would', () =>
   {
     // Arrange.
@@ -444,17 +467,17 @@ describe('FieldControl', () =>
 
   describe('isWideField', () =>
   {
-    it('gives text over lines, sounds, lists, JSON and colors a row of their own', () =>
+    it('gives text over lines, sounds, lists, JSON, colors and characters a row of their own', () =>
     {
       // Arrange.
-      const kinds = [ 'multiline', 'audio', 'list', 'json', 'color', 'number', 'switch' ] as const;
+      const kinds = [ 'multiline', 'audio', 'list', 'json', 'color', 'event', 'number', 'switch' ] as const;
 
       // Act.
       const wide = [ ...kinds.map(kind => isWideField({ key: kind, label: kind, param: [ 0 ], kind })), isWideField({ key: 't', label: 't', param: [ 0 ], kind: 'text', lines: 'continuation' }) ];
 
       // Assert.
       expect(wide)
-        .toStrictEqual([ true, true, true, true, true, false, false, true ]);
+        .toStrictEqual([ true, true, true, true, true, true, false, false, true ]);
     });
   });
 });

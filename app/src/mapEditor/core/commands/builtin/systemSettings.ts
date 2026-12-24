@@ -79,7 +79,7 @@ const SYSTEM_SETTINGS_ENTRIES: readonly CommandCatalogEntry[] = [
     name: 'Change Window Color',
     category: 'System Settings',
     keywords: [ 'window', 'color', 'colour', 'tone', 'skin' ],
-    fields: [ field('tone', 'Color', 0, 'color', { min: -255, max: 255, default: [ 0, 0, 0, 0 ] }) ],
+    fields: [ field('tone', 'Color', 0, 'color', { min: -255, max: 255, default: [ 0, 0, 0, 0 ], noGray: true }) ],
     sentence: 'Window color: {tone}',
     defaultParameters: [ [ 0, 0, 0, 0 ] ],
   },

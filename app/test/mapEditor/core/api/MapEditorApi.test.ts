@@ -109,15 +109,16 @@ describe('HttpMapEditorApi', () =>
 
     it('reads what a new game starts with from its route', async () =>
     {
-      // Arrange: a new game seating Jerald and Rupert.
-      const { api, requests } = buildApi(() => envelope({ party: [ 1, 2 ] }));
+      // Arrange: a new game seating Jerald and Rupert, starting on map 476, led by Jerald.
+      const start = { mapId: 476, x: 17, y: 20, characterName: '$Jerald', characterIndex: 0 };
+      const { api, requests } = buildApi(() => envelope({ party: [ 1, 2 ], start }));
 
       // Act.
       const newGame = await api.loadNewGame();
 
       // Assert.
       expect([ newGame, requests.map(request => `${request.method} ${request.url}`) ])
-        .toStrictEqual([ { party: [ 1, 2 ] }, [ `GET ${BASE}/api/new-game` ] ]);
+        .toStrictEqual([ { party: [ 1, 2 ], start }, [ `GET ${BASE}/api/new-game` ] ]);
     });
 
     it('reads the transfers landing on a map from its route, unwrapped from the answer about that map', async () =>
@@ -414,6 +415,33 @@ describe('HttpMapEditorApi', () =>
       const [ request ] = requests;
       expect([ request.method, request.url, request.headers['x-jmz-client'], request.headers['content-type'], JSON.parse(request.body as string) ])
         .toStrictEqual([ 'PUT', `${BASE}/api/system`, 'window-7', 'application/json', system ]);
+    });
+
+    it('puts a new game\'s start as the three settings System.json names it by, with this window\'s id', async () =>
+    {
+      // Arrange.
+      const { api, requests } = buildApi(() => new Response(null, { status: 204 }));
+
+      // Act: map 476, on 17, 20.
+      await api.saveStart({ mapId: 476, x: 17, y: 20 });
+
+      // Assert.
+      const [ request ] = requests;
+      expect([ request.method, request.url, request.headers['x-jmz-client'], request.headers['content-type'], request.body ])
+        .toStrictEqual([ 'PUT', `${BASE}/api/system/start`, 'window-7', 'application/json', '{"startMapId":476,"startX":17,"startY":20}' ]);
+    });
+
+    it('raises a refused start, with the server\'s reason', async () =>
+    {
+      // Arrange.
+      const { api } = buildApi(() => new Response('startMapId must be at least 1, and startX and startY at least 0', { status: 400 }));
+
+      // Act.
+      const save = api.saveStart({ mapId: 0, x: 17, y: 20 });
+
+      // Assert.
+      await expect(save)
+        .rejects.toThrow('PUT /api/system/start answered 400: startMapId must be at least 1, and startX and startY at least 0');
     });
 
     it('raises a refused common events save, naming the route', async () =>

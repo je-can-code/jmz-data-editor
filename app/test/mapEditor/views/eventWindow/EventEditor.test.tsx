@@ -18,11 +18,13 @@ import { mapHistoryKey } from '../../../../src/mapEditor/core/history/historyKey
 import type { DocumentKey } from '../../../../src/mapEditor/core/model/documentKeys.ts';
 import { createEventPage } from '../../../../src/mapEditor/core/model/eventModel.ts';
 import type { JsonValue } from '../../../../src/mapEditor/core/model/json.ts';
-import type { RmmzMap, RmmzTileset } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
+import type { RmmzMap, RmmzMapEvent, RmmzTileset } from '../../../../src/mapEditor/core/model/rmmzTypes.ts';
 import type { MapEditorApi } from '../../../../src/mapEditor/core/api/MapEditorApi.ts';
 import { PluginModuleRegistry } from '../../../../src/mapEditor/core/modules/PluginModuleRegistry.ts';
 import type { MapEditorServices } from '../../../../src/mapEditor/services/MapEditorServices.ts';
 import { MapEditorServicesProvider } from '../../../../src/mapEditor/services/MapEditorServicesContext.tsx';
+import { EMPTY_ENVIRONMENT } from '../../../../src/mapEditor/views/commandEditors/editorEnvironment.tsx';
+import { registerHandBuiltEditors } from '../../../../src/mapEditor/views/commandEditors/registerHandBuiltEditors.tsx';
 import { SoundPlayerContext } from '../../../../src/mapEditor/views/commandList/commandListResources.ts';
 import { EventWindowView } from '../../../../src/mapEditor/views/EventWindowView.tsx';
 import type { RouteSetting } from '../../../../src/mapEditor/core/moveRoutes/routeStart.ts';
@@ -50,7 +52,8 @@ vi.mock('../../../../src/mapEditor/views/moveRoute/RoutePreview.tsx', () => ({
  * window's live copy or the file), with a message when it cannot be had, and the map's tileset for the graphic picker,
  * read from the server without the window ever holding the tilesets (a window holding a document counts as keeping its
  * edits, for every other window's close guard); then the event's name, note and pages, and on the page shown its
- * conditions, graphic, movement, options, priority, trigger and commands. Every change is one step in the event's own
+ * conditions, graphic, movement, options, priority, trigger and commands, where whoever a command names is picked from the
+ * map's events by name. Every change is one step in the event's own
  * history, never the map's, with undo and redo from the header and from Ctrl+Z and Ctrl+Y anywhere in the window, and
  * Ctrl+S saves the map with whatever is still being typed, unless the map waits for a choice about changes made
  * elsewhere. Filling a window of its own, the window also saves and closes in one press, closing only once the map is
@@ -75,8 +78,8 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
   /**
    * Renders the event window over a real hub.
    * @param {object} options Whether the hub holds the map already, the map, what opening a document does, the store,
-   * what the clipboard holds for a paste from a button, and what closing the window does, left out for a window that
-   * offers no Save and close.
+   * what the clipboard holds for a paste from a button, the hand-built command editors (none unless given), and what
+   * closing the window does, left out for a window that offers no Save and close.
    * @returns {object} The hub, the store and the opener.
    */
   const renderWindow = (options: {
@@ -87,6 +90,7 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
     clipboard?: string;
     api?: MapEditorApi;
     tree?: JsonValue;
+    editors?: CommandEditorRegistry;
     onClose?: () => void;
     blueprintWriter?: unknown;
   } = {}) =>
@@ -114,7 +118,7 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
     const services = {
       hub,
       catalog,
-      commandEditors: new CommandEditorRegistry(),
+      commandEditors: options.editors ?? new CommandEditorRegistry(),
       api: options.api ?? null,
       pluginHeaders: new PluginHeaderStore(),
       loadCommandResources: async () => undefined,
@@ -274,7 +278,7 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
       .toBeInTheDocument();
   });
 
-  it('titles the window after the event and its map', () =>
+  it('titles the window after the event, by its id, tile and name, and its map', () =>
   {
     // Arrange: nothing beyond the render; without the project's names, the map reads as its number.
 
@@ -283,7 +287,7 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
 
     // Assert.
     expect(document.title)
-      .toBe('EV002 - Map 1 - jmz-map-editor');
+      .toBe('002 (01,00) - EV002 - Map 1 - jmz-map-editor');
   });
 
   it('renames the event as a step in its own history, never the map\'s', () =>
@@ -298,7 +302,7 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
 
     // Assert.
     expect([ heldEvent(hub).name, stepsOf(hub), hub.history(mapHistoryKey(1)).rows.length, document.title ])
-      .toStrictEqual([ 'Gate Guard', [ 'Rename event' ], 0, 'Gate Guard - Map 1 - jmz-map-editor' ]);
+      .toStrictEqual([ 'Gate Guard', [ 'Rename event' ], 0, '002 (01,00) - Gate Guard - Map 1 - jmz-map-editor' ]);
   });
 
   it('writes the note exactly as typed', () =>
@@ -384,6 +388,56 @@ describe('EventWindowView', { timeout: 20_000 }, () =>
     const [ page ] = heldEvent(hub).pages;
     expect([ page.image.characterName, page.moveType, stepsOf(hub) ])
       .toStrictEqual([ '', 1, [ 'Change graphic (page 1)', 'Change movement (page 1)' ] ]);
+  });
+
+  it('offers the map\'s events by name to a command on the page that names a character', () =>
+  {
+    // Arrange: the first page shows a balloon over event 3, its row unfolded into its inputs.
+    const map = eventWindowMap();
+    (map.events[TARGET.eventId] as RmmzMapEvent).pages[0].list.splice(1, 0, { code: 213, indent: 0, parameters: [ 3, 1, false ] });
+    renderWindow({ map });
+    fireEvent.click(screen.getByText(/balloon over/u));
+
+    // Act.
+    fireEvent.mouseDown(screen.getByLabelText('Character'));
+
+    // Assert: the map's three events, each by its id, the tile it stands on and its name.
+    expect(screen.getAllByRole('option').map(option => option.textContent))
+      .toStrictEqual([ 'Player', 'This Event', '001 (00,00) - EV001', '002 (01,00) - EV002', '003 (02,00) - EV003' ]);
+  });
+
+  it('names the map\'s events in the rows of the page\'s commands as the pickers name them', () =>
+  {
+    // Arrange: the first page shows a balloon over event 3, one of the map's three events.
+    const map = eventWindowMap();
+    (map.events[TARGET.eventId] as RmmzMapEvent).pages[0].list.splice(1, 0, { code: 213, indent: 0, parameters: [ 3, 1, false ] });
+
+    // Act.
+    renderWindow({ map });
+
+    // Assert.
+    expect(screen.getByText(/balloon over/u).textContent)
+      .toBe('Show a Exclamation balloon over 003 (02,00) - EV003');
+  });
+
+  it('offers the map\'s events by name to Set Movement Route\'s own editor, picking who moves', () =>
+  {
+    // Arrange: the first page moves event 3 along an empty route, its row unfolded into the hand-built editor the window
+    // registers for the command, as the app's windows all do.
+    const map = eventWindowMap();
+    const route = { list: [ { code: 0, parameters: [] } ], repeat: false, skippable: false, wait: true };
+    (map.events[TARGET.eventId] as RmmzMapEvent).pages[0].list.splice(1, 0, { code: 205, indent: 0, parameters: [ 3, route ] });
+    const editors = new CommandEditorRegistry();
+    registerHandBuiltEditors(editors, EMPTY_ENVIRONMENT);
+    renderWindow({ map, editors });
+    fireEvent.click(screen.getByText(/Move route for/u));
+
+    // Act.
+    fireEvent.mouseDown(screen.getByLabelText('Who moves'));
+
+    // Assert: the map's three events, each by its id, the tile it stands on and its name.
+    expect(screen.getAllByRole('option').map(option => option.textContent))
+      .toStrictEqual([ 'Player', 'This Event', '001 (00,00) - EV001', '002 (01,00) - EV002', '003 (02,00) - EV003' ]);
   });
 
   it('shows another page from its tab, with its own commands', () =>

@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Autocomplete, Box, Checkbox, FormControlLabel, MenuItem, TextField, Typography, type TextFieldProps } from '@mui/material';
 import type { CommandFieldKind } from '../../core/commands/catalogTypes.ts';
 import type { RmmzEventCommand } from '../../core/model/rmmzTypes.ts';
+import { MapEventsContext } from '../commandList/commandListResources.ts';
+import { MapCharacterPicker } from '../commandList/MapCharacterPicker.tsx';
 import { useDatabaseOptions, type NamedOption } from './editorEnvironment.tsx';
 import { TypingBurst } from './TypingBurst.ts';
 import { useDraftText } from './useDraftText.ts';
@@ -282,13 +284,23 @@ const CHARACTER_TARGETS = [
 ];
 
 /**
- * Picks a character: the player (-1), this event (0), or another event by its id.
+ * Picks a character: the player (-1), this event (0), or another event, which a list on a map offers by name and a list
+ * on no map (a common event's) takes by its id.
  * @param {{ label: string, value: number, onChange: (characterId: number) => void }} props The character and what to do with a new one.
  * @returns {React.JSX.Element} The picker.
  */
 const CharacterField = (props: { label: string; value: number; onChange: (characterId: number) => void }) =>
 {
   const { label, value, onChange } = props;
+  const events = useContext(MapEventsContext);
+
+  // on a map, every event is offered by name in one list, the player and this event among them, wide enough that a
+  // label's id and tile leave room for most names.
+  if (events !== null)
+  {
+    return <MapCharacterPicker label={label} value={value} offersPlayer={true} events={events} width={360} onChange={onChange}/>;
+  }
+
   const target = Math.min(1, value);
   return (
     <>

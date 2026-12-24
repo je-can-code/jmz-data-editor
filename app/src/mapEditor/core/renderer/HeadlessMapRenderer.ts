@@ -1,5 +1,6 @@
 import type { MapDocument } from '../model/MapDocument.ts';
 import type { PassabilityRule } from '../modules/PluginModule.ts';
+import { NO_START, type PlayerStart } from '../system/playerStart.ts';
 import { cellAtPoint, TILE_SIZE, type Camera, type MapCell, type ScreenPoint } from './camera.ts';
 import { FrameTimeRecorder, type FrameTimings } from './FrameTimeRecorder.ts';
 import {
@@ -48,6 +49,8 @@ class HeadlessMapRenderer implements MapRenderer
 
   #footprintReader: FootprintReader | null = null;
 
+  #playerStart: PlayerStart = NO_START;
+
   #frames = new FrameTimeRecorder();
 
   #destroyed = false;
@@ -75,6 +78,7 @@ class HeadlessMapRenderer implements MapRenderer
       overlayRefreshes: this.#overlayRefreshes,
       markerClassifier: this.#markerClassifier,
       footprintReader: this.#footprintReader,
+      playerStart: this.#playerStart,
       destroyed: this.#destroyed,
     };
   }
@@ -138,6 +142,11 @@ class HeadlessMapRenderer implements MapRenderer
   setEventFootprints(read: FootprintReader): void
   {
     this.#footprintReader = read;
+  }
+
+  setPlayerStart(start: PlayerStart): void
+  {
+    this.#playerStart = start;
   }
 
   onContextMenu(listener: (menu: MapContextMenu) => void): () => void

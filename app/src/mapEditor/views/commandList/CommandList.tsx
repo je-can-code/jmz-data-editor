@@ -20,13 +20,14 @@ import {
 import { outermostNodes } from '../../core/commandList/listEdits.ts';
 import { buildListRows, startsFolded, type ListRow } from '../../core/commandList/listRows.ts';
 import { clickSelection, nodeOfRow, selectedNodes, type ListSelection } from '../../core/commandList/listSelection.ts';
+import { withMapEvents } from '../../core/commandList/mapEventChoices.ts';
 import type { HistoryKey } from '../../core/history/historyKeys.ts';
 import type { DocumentKey } from '../../core/model/documentKeys.ts';
 import type { PatchPath } from '../../core/model/patches.ts';
 import type { RmmzEventCommand } from '../../core/model/rmmzTypes.ts';
 import { useMapEditorServices } from '../../services/MapEditorServicesContext.tsx';
 import { useToldMessage } from '../windowTelling.ts';
-import { SoundPlayerContext, useCommandListResources } from './commandListResources.ts';
+import { MapEventsContext, SoundPlayerContext, useCommandListResources } from './commandListResources.ts';
 import { CommandRow, INDENT_PX } from './CommandRow.tsx';
 import { CommandRowEditor } from './CommandRowEditor.tsx';
 import { CommandSearch } from './CommandSearch.tsx';
@@ -331,7 +332,10 @@ const CommandList = (props: CommandListProps) =>
   const subscribeToHeaders = useCallback((listener: () => void) => pluginHeaders.subscribe(listener), [ pluginHeaders ]);
   const pluginLibrary = useSyncExternalStore(subscribeToHeaders, () => pluginHeaders.library());
   const { names, usage } = useCommandListResources(api);
-  const lookup = useMemo(() => nameLookup(names), [ names ]);
+
+  // a list on a map names that map's events in its rows as the character pickers do; one on no map names them by id.
+  const mapEvents = useContext(MapEventsContext);
+  const lookup = useMemo(() => withMapEvents(nameLookup(names), mapEvents), [ names, mapEvents ]);
   const pathKey = path.join('/');
   const historyKey = histories.join('|');
   // the path and histories arrive as fresh arrays each render; their joined forms say when they really change.

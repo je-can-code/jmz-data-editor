@@ -5,6 +5,7 @@ import {
   WindowShell,
   type OpenBrowserWindow,
   type PlayResult,
+  type ScreenRoom,
 } from '../../../../src/core/infrastructure/shell/WindowShell.ts';
 import { MemoryChannelNetwork } from '../../../mapEditor/support/standIns.ts';
 
@@ -14,7 +15,9 @@ import { MemoryChannelNetwork } from '../../../mapEditor/support/standIns.ts';
  * browser only lets a page open a window from inside the click. So the page asks "hello" as it starts, and the
  * shell's "shell-ready" settles it. Under the shell, a request goes out on the channel with an absolute URL on the
  * page's own origin; without it, the browser opens the window, and a second request for the same window brings
- * the open one forward instead of reloading it and losing what it holds.
+ * the open one forward instead of reloading it and losing what it holds. Either way, a window never opens larger than
+ * the page's screen holds: one asking for more opens as wide as the screen and eighty pixels shorter than it, room for
+ * the title bar and panels the desktop draws, which a page cannot measure, so all of it lands on the screen.
  */
 describe('WindowShell', () =>
 {
@@ -45,9 +48,10 @@ describe('WindowShell', () =>
 
   /**
    * A page's shell and the NW.js shell's end of the channel.
+   * @param {ScreenRoom} [screen] The screen the page is on, left out for a page with none to read.
    * @returns {object} The network, the page's shell, the relay's channel and the browser.
    */
-  const buildShell = () =>
+  const buildShell = (screen?: ScreenRoom) =>
   {
     const network = new MemoryChannelNetwork();
     const relay = network.open('jmz-shell');
@@ -61,8 +65,24 @@ describe('WindowShell', () =>
       replies.push(channel);
       return channel;
     };
-    const shell = new WindowShell({ channel: network.open('jmz-shell'), origin: ORIGIN, openWindow: browser.openWindow, openChannel });
+    const shell = new WindowShell({ channel: network.open('jmz-shell'), origin: ORIGIN, openWindow: browser.openWindow, openChannel, screen });
     return { network, relay, heard, browser, shell, replies };
+  };
+
+  /**
+   * A page's shell the NW.js shell has answered, its hello already heard and set aside, so only what the page asks
+   * from here on is heard.
+   * @param {ScreenRoom} screen The screen the page is on.
+   * @returns {object} What buildShell gives.
+   */
+  const buildRelayedShell = (screen: ScreenRoom) =>
+  {
+    const built = buildShell(screen);
+    built.network.flush();
+    built.relay.postMessage({ type: 'shell-ready' });
+    built.network.flush();
+    built.heard.length = 0;
+    return built;
   };
 
   it('asks whether the NW.js shell is there as soon as it starts', () =>
@@ -168,6 +188,60 @@ describe('WindowShell', () =>
       .toStrictEqual([ [ '', 'a', 'popup,width=800,height=600' ], [ '', 'b', '' ] ]);
   });
 
+  it('hands the NW.js shell a window asking for more than the screen holds at the size the screen allows, and one within it at its own', () =>
+  {
+    // Arrange: a screen 1500 wide and 900 tall, which leaves a window 820 of its height.
+    const { network, heard, shell } = buildRelayedShell({ availWidth: 1500, availHeight: 900 });
+
+    // Act: the map editor asks for 1600 by 1000, and a smaller window fits as it is.
+    openMapEditor(shell);
+    shell.open({ path: '/a', name: 'a', width: 1240, height: 800 });
+    network.flush();
+
+    // Assert.
+    expect(heard)
+      .toStrictEqual([
+        { type: 'open', url: `${ORIGIN}/map.html`, width: 1500, height: 820 },
+        { type: 'open', url: `${ORIGIN}/a`, width: 1240, height: 800 },
+      ]);
+  });
+
+  it('asks the browser for a popup no larger than the screen holds, and for none when no size is given', () =>
+  {
+    // Arrange.
+    const openWindow = vi.fn<OpenBrowserWindow>(() => null);
+    const shell = new WindowShell({ channel: null, origin: ORIGIN, openWindow, screen: { availWidth: 1500, availHeight: 900 } });
+
+    // Act.
+    shell.open({ path: '/a', name: 'a', width: 1600, height: 1000 });
+    shell.open({ path: '/b', name: 'b' });
+
+    // Assert.
+    expect(openWindow.mock.calls)
+      .toStrictEqual([ [ '', 'a', 'popup,width=1500,height=820' ], [ '', 'b', '' ] ]);
+  });
+
+  it('reads the screen as each window opens, so a page moved to a smaller screen opens windows to fit that one', () =>
+  {
+    // Arrange: a page on a large screen.
+    const screen = { availWidth: 2560, availHeight: 1440 };
+    const { network, heard, shell } = buildRelayedShell(screen);
+    openMapEditor(shell);
+
+    // Act: the page's window moves to a smaller screen, and opens another.
+    screen.availWidth = 1500;
+    screen.availHeight = 900;
+    openDataEditor(shell);
+    network.flush();
+
+    // Assert.
+    expect(heard)
+      .toStrictEqual([
+        { type: 'open', url: `${ORIGIN}/map.html`, width: 1600, height: 1000 },
+        { type: 'open', url: `${ORIGIN}/`, width: 1500, height: 820 },
+      ]);
+  });
+
   it('stops listening once closed', () =>
   {
     // Arrange.
@@ -242,7 +316,7 @@ describe('WindowShell', () =>
         .toStrictEqual([ 'unavailable', [], 0 ]);
     });
 
-    it('asks the NW.js shell to play, naming a reply channel no other window knows', () =>
+    it('asks the NW.js shell to play, naming a reply channel no other window knows, and nothing more', () =>
     {
       // Arrange.
       const { network, heard, shell } = relayedShell();
@@ -251,10 +325,45 @@ describe('WindowShell', () =>
       shell.play().catch(() => undefined);
       network.flush();
 
-      // Assert.
+      // Assert: a plain play names no start, so the game starts where the database says.
       const [ request ] = heard as { type: string; replyTo: string }[];
-      expect([ heard.length, request.type, /^jmz-play-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(request.replyTo) ])
-        .toStrictEqual([ 1, 'play', true ]);
+      expect([ heard.length, Object.keys(request), request.type, /^jmz-play-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(request.replyTo) ])
+        .toStrictEqual([ 1, [ 'type', 'replyTo' ], 'play', true ]);
+    });
+
+    it('asks the NW.js shell to play from a tile, carrying where the new game begins, and takes its answer', async () =>
+    {
+      // Arrange.
+      const { network, heard, shell } = relayedShell();
+      const playing = shell.playFrom({ mapId: 476, x: 17, y: 20 });
+      network.flush();
+      const [ request ] = heard as { type: string; replyTo: string; start: unknown }[];
+
+      // Act.
+      network.open(request.replyTo)
+        .postMessage({ type: 'play-result', result: 'already-running' });
+      network.flush();
+      const result = await playing;
+
+      // Assert.
+      expect([ heard.length, request.type, /^jmz-play-[0-9a-f-]{36}$/u.test(request.replyTo), request.start, result ])
+        .toStrictEqual([ 1, 'play', true, { mapId: 476, x: 17, y: 20 }, 'already-running' ]);
+    });
+
+    it('answers a play from a tile unavailable at once, asking nothing, where no NW.js shell answered', async () =>
+    {
+      // Arrange: a page in a plain browser, its hello unanswered.
+      const { network, heard, shell, replies } = buildShell();
+      network.flush();
+      heard.length = 0;
+
+      // Act.
+      const result = await shell.playFrom({ mapId: 476, x: 17, y: 20 });
+      network.flush();
+
+      // Assert.
+      expect([ result, heard, replies.length ])
+        .toStrictEqual([ 'unavailable', [], 0 ]);
     });
 
     it('takes each of the shell\'s answers from its own reply channel, and closes the reply channel', async () =>

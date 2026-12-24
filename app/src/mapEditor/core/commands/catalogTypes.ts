@@ -105,10 +105,17 @@ type CommandField = {
 
   /**
    * The bounds of a number field. On a character field, a lowest id of 0 (this event) leaves out the player,
-   * which the commands address as -1.
+   * which the commands address as -1. A color field whose lowest is below 0 is a tone, whose red, green and blue are
+   * added to the picture.
    */
   readonly min?: number;
   readonly max?: number;
+
+  /**
+   * For a tone the game reads without its gray, as a window's color is: the field offers red, green and blue alone, and
+   * leaves the fourth number as it stands. Absent for a tone with gray, and for everything else.
+   */
+  readonly noGray?: boolean;
 
   /**
    * The folder an audio, image or file field picks from.

@@ -290,6 +290,9 @@ func routes(changes *watch.Hub, policy middleware.Policy, uiDirectory string) ht
 	// variables, and saves them here, in whichever layout the file already has.
 	mux.HandleFunc("PUT /api/system", api.SaveSystem(changes))
 
+	// "Set player start here" moves where a new game begins, and nothing else, in the same layout.
+	mux.HandleFunc("PUT /api/system/start", api.SaveSystemStart(changes))
+
 	mux.HandleFunc("GET /api/img/{folder}", api.ListImages)
 	mux.HandleFunc("GET /api/img/{folder}/{name}", api.LoadImage)
 	mux.HandleFunc("GET /api/audio/{folder}", api.ListAudio)

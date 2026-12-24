@@ -1,5 +1,4 @@
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from 'dockview-react';
-import type { PlayResult } from '../../core/infrastructure/shell/WindowShell.ts';
 import { nameInSteps } from '../core/blueprints/blueprintEdits.ts';
 import { blueprintsKeptGuard } from '../core/blueprints/blueprintMoves.ts';
 import { BLUEPRINTS_DOCUMENT, blueprintIn } from '../core/blueprints/blueprints.ts';
@@ -10,6 +9,7 @@ import { installCloseGuard, type CloseTarget } from '../core/closeGuard.ts';
 import { EventSelection } from '../core/events/EventSelection.ts';
 import { isFileGone } from '../core/history/DocumentHub.ts';
 import { blueprintHistoryKey, mapHistoryKey, TREE_HISTORY_KEY, type HistoryKey } from '../core/history/historyKeys.ts';
+import { PLAY_NOTICES } from '../core/playtest/playNotices.ts';
 import type { MapCell } from '../core/renderer/camera.ts';
 import { MapTreeService, type TreeOutcome } from '../core/tree/MapTreeService.ts';
 import { TREE_ROOT } from '../core/tree/MapTreeModel.ts';
@@ -62,18 +62,6 @@ type Notice = {
   readonly id: number;
   readonly text: string;
   readonly severity: NoticeSeverity;
-};
-
-/**
- * What the workspace says after each Play: news when the game started or was running already, and a refusal when it
- * did not start, for whatever reason.
- */
-const PLAY_NOTICES: Readonly<Record<PlayResult, { readonly text: string; readonly severity: NoticeSeverity }>> = {
-  'started': { text: 'Playing.', severity: 'info' },
-  'already-running': { text: 'Already running.', severity: 'info' },
-  'not-a-game': { text: 'This folder isn\'t a game.', severity: 'error' },
-  'failed': { text: 'The game didn\'t start.', severity: 'error' },
-  'unavailable': { text: 'Play isn\'t available right now.', severity: 'error' },
 };
 
 /**

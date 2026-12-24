@@ -1,12 +1,8 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   AppBar,
   Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -19,9 +15,10 @@ import {
 } from '@mui/material';
 import { Check, KeyboardDoubleArrowLeft, KeyboardDoubleArrowRight, ListAlt, PlayArrow, Save, Storage, ToggleOn } from '@mui/icons-material';
 import type { DockviewApi } from 'dockview-react';
-import { openDataEditor, type WindowShell } from '../../core/infrastructure/shell/WindowShell.ts';
+import { openDataEditor } from '../../core/infrastructure/shell/WindowShell.ts';
 import type { Side } from '../core/workspace/sideCollapse.ts';
 import { APP_TITLE, openCommonEventsWindow, openSwitchesVariablesWindow } from '../views/mapEditorViews.ts';
+import { usePlayAsking, useShellRelayed } from '../views/PlayAsking.tsx';
 import { openSidePanel, SIDE_PANEL_SPECS } from './defaultLayout.ts';
 import type { SideCollapseKeeper } from './SideCollapseKeeper.ts';
 import type { NoticeSeverity } from './WorkspaceController.ts';
@@ -172,19 +169,10 @@ const PanelsMenu = () =>
 };
 
 /**
- * Follows whether the NW.js shell has answered this page, which it may well do only after the bar first draws.
- * @param {WindowShell} shell The page's window shell.
- * @returns {boolean} True once it has.
- */
-const useShellRelayed = (shell: WindowShell): boolean =>
-{
-  return useSyncExternalStore(shell.subscribe, () => shell.isRelayed);
-};
-
-/**
  * The button that plays the project in test mode, there only under the NW.js shell, since nothing in a plain browser
  * can start a game. The game plays what is on disk, so with edits here not yet saved it first asks whether to play
- * without them. It rests while a Play is on its way, and the notice at the foot says what became of it.
+ * without them (see usePlayAsking). It rests while a Play is on its way, and the notice at the foot says what became
+ * of it.
  * @returns {React.JSX.Element | null} The button and its question, or nothing without the shell.
  */
 const PlayButton = () =>
@@ -192,59 +180,19 @@ const PlayButton = () =>
   const controller = useWorkspace();
   const { hub, shell } = controller.services;
   const relayed = useShellRelayed(shell);
-  const [ asking, setAsking ] = useState(false);
-  const [ playing, setPlaying ] = useState(false);
+  const { choose, playing, question } = usePlayAsking(hub);
 
   if (relayed === false)
   {
     return null;
   }
 
-  /**
-   * Plays, resting the button until the shell has said what became of it.
-   */
-  const play = () =>
-  {
-    setAsking(false);
-    setPlaying(true);
-    controller.play().finally(() => setPlaying(false));
-  };
-
-  /**
-   * Plays at once when nothing is unsaved, and asks first otherwise.
-   */
-  const choose = () =>
-  {
-    if (hub.dirtyKeys().length > 0)
-    {
-      setAsking(true);
-      return;
-    }
-
-    play();
-  };
-
   return (
     <>
-      <Button color={'inherit'} size={'small'} startIcon={<PlayArrow/>} disabled={playing} onClick={choose}>
+      <Button color={'inherit'} size={'small'} startIcon={<PlayArrow/>} disabled={playing} onClick={() => choose(() => controller.play())}>
         Play
       </Button>
-      <Dialog open={asking} onClose={() => setAsking(false)}>
-        <DialogContent>
-          <DialogContentText>
-            Play without your unsaved changes?
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAsking(false)}>
-            Cancel
-          </Button>
-          {/* the question stays pressable while it fades out, so its Play rests too, or a double-click plays twice. */}
-          <Button autoFocus disabled={playing} onClick={play}>
-            Play
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {question}
     </>
   );
 };

@@ -8,6 +8,8 @@ import { isJsonObject, type JsonValue } from '../model/json.ts';
 import type { RmmzCommonEvent, RmmzEventPage, RmmzMap, RmmzMapInfo, RmmzSystem, RmmzTileset } from '../model/rmmzTypes.ts';
 import type { FreshSave } from '../pageRule/freshSave.ts';
 import type { MapArrival } from '../properties/arrivals.ts';
+import type { MapCell } from '../renderer/camera.ts';
+import type { PlayerStart } from '../system/playerStart.ts';
 import type { DoorSprite } from '../transferPairs/doorSprites.ts';
 
 /**
@@ -81,6 +83,21 @@ type EnemyRow = {
   readonly id: number;
   readonly name: string;
   readonly note: string;
+};
+
+/**
+ * What a new game starts with, as the server reads it (GET /api/new-game): the party it seats, which the page rule reads,
+ * and where it starts, drawn as its leader, which the maps mark.
+ */
+type NewGame = FreshSave & {
+  readonly start: PlayerStart;
+};
+
+/**
+ * Where "Set player start here" moves a new game's start: a map, and a tile on it.
+ */
+type StartTile = MapCell & {
+  readonly mapId: number;
 };
 
 /**
@@ -368,12 +385,23 @@ interface MapEditorApi
   loadDatabaseNames(): Promise<DatabaseNamesJson>;
 
   /**
-   * Reads what a new game starts with, which is the party it seats: the map views show each event's page as a fresh
-   * save would, and a page can wait for an actor in the party. Optional, so a client that cannot read it still serves
-   * everything else; the page rule then seats nobody.
-   * @returns {Promise<FreshSave>} The new game's party.
+   * Reads what a new game starts with, which is the party it seats and where it starts: the map views show each event's
+   * page as a fresh save would, and a page can wait for an actor in the party; and the map a new game starts on marks
+   * the tile, drawn as the party's leader. Optional, so a client that cannot read it still serves everything else; the
+   * page rule then seats nobody, and no map marks a start.
+   * @returns {Promise<NewGame>} The new game's party and start.
    */
-  loadNewGame?(): Promise<FreshSave>;
+  loadNewGame?(): Promise<NewGame>;
+
+  /**
+   * Moves where a new game starts, announced on the change stream as this window's: the three start settings go into
+   * System.json as it stands on disk, every other setting staying as the file holds it, in whichever layout the file
+   * already has, so the move changes those three and nothing else. Optional, so a client that cannot write it still
+   * serves everything else; the map's menu then offers no start to set.
+   * @param {StartTile} start The map, and the tile on it.
+   * @returns {Promise<void>} Settles once written.
+   */
+  saveStart?(start: StartTile): Promise<void>;
 
   /**
    * Reads the enemies, {@code data/Enemies.json}, through the database route the data editor uses: J-ABS's battler panel
@@ -786,9 +814,15 @@ class HttpMapEditorApi implements MapEditorApi
     return this.#getJson<DatabaseNamesJson>('/api/database-names');
   }
 
-  async loadNewGame(): Promise<FreshSave>
+  async loadNewGame(): Promise<NewGame>
   {
-    return this.#getJson<FreshSave>('/api/new-game');
+    return this.#getJson<NewGame>('/api/new-game');
+  }
+
+  async saveStart(start: StartTile): Promise<void>
+  {
+    // the server takes System.json's own three field names, and nothing else.
+    return this.#put('/api/system/start', { startMapId: start.mapId, startX: start.x, startY: start.y });
   }
 
   async loadEnemies(): Promise<(EnemyRow | null)[]>
@@ -899,4 +933,6 @@ export type {
   ImageFolder,
   MapChangesWrite,
   MapEditorApi,
+  NewGame,
+  StartTile,
 };

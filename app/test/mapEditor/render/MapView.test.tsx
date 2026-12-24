@@ -3,15 +3,16 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { WindowShell, type OpenBrowserWindow } from '../../../src/core/infrastructure/shell/WindowShell.ts';
 import { apiDocumentStore } from '../../../src/mapEditor/core/api/apiDocumentStore.ts';
 import type { MapEditorApi } from '../../../src/mapEditor/core/api/MapEditorApi.ts';
 import { EventSelection } from '../../../src/mapEditor/core/events/EventSelection.ts';
 import { DocumentHub } from '../../../src/mapEditor/core/history/DocumentHub.ts';
+import { mapHistoryKey } from '../../../src/mapEditor/core/history/historyKeys.ts';
 import { LocationPicks } from '../../../src/mapEditor/core/locations/LocationPicks.ts';
-import type { DocumentKey } from '../../../src/mapEditor/core/model/documentKeys.ts';
+import { blueprintMapId, mapDocumentKey, type DocumentKey } from '../../../src/mapEditor/core/model/documentKeys.ts';
 import { createEventPage, createMapEvent } from '../../../src/mapEditor/core/model/eventModel.ts';
 import type { JsonValue } from '../../../src/mapEditor/core/model/json.ts';
 import { MapDocument } from '../../../src/mapEditor/core/model/MapDocument.ts';
@@ -29,11 +30,13 @@ import type { LightingLayerDefinition } from '../../../src/mapEditor/core/render
 import type {
   FootprintReader,
   LayerVisibility,
+  MapContextMenu,
   MarkerClassifier,
   OverlaySet,
   OverlayState,
 } from '../../../src/mapEditor/core/renderer/MapRenderer.ts';
 import type { SkyWeather, WeatherLayerDefinition } from '../../../src/mapEditor/core/renderer/weatherLayer.ts';
+import { NO_START, PlayerStartStore, type PlayerStart } from '../../../src/mapEditor/core/system/playerStart.ts';
 import { WindowClock } from '../../../src/mapEditor/core/time/WindowClock.ts';
 import { SHIPPED_MODULES } from '../../../src/mapEditor/services/pluginModules.ts';
 import type { PluginsJsEntry } from '../../../src/services/plugins/PluginsJsReader.ts';
@@ -44,12 +47,14 @@ import type { MapEditorServices } from '../../../src/mapEditor/services/MapEdito
 import { MapEditorServicesProvider } from '../../../src/mapEditor/services/MapEditorServicesContext.tsx';
 import { buildMapJson } from '../support/fixtures.ts';
 import { CHEF_WEATHER_CONFIG } from '../support/skyFixtures.ts';
+import { MemoryChannelNetwork } from '../support/standIns.ts';
 
 /**
  * What the stand-in renderers and controllers record and answer: every renderer made, what each was asked to show
  * and where to look, the overlay switches, layer visibilities, lighting and weather layers, marker classifiers, footprint
- * readers and page rules it was handed, what it was told of the view being on screen (with "mount" where it was
- * mounted), ways to change its draw state and its zoom, and the maps an open lands on.
+ * readers, page rules and starts it was handed, what it was told of the view being on screen (with "mount" where it was
+ * mounted), ways to change its draw state and its zoom and to right-click it, the maps an open lands on, and the canvas
+ * a renderer made next hands the event tools, which need one to open the map's menu.
  */
 const stand = vi.hoisted(() => ({
   renderers: [] as {
@@ -69,10 +74,13 @@ const stand = vi.hoisted(() => ({
     seasons: (number | null)[];
     skies: (SkyWeather | null)[];
     previews: GamePreview[];
+    starts: PlayerStart[];
     announce: (state: string) => void;
     zoomTo: (zoom: number) => void;
+    rightClick: (menu: MapContextMenu) => void;
   }[],
   maps: new Map<number, unknown>(),
+  canvas: null as HTMLCanvasElement | null,
 }));
 
 // a page under test has no GPU, so with a project server behind it the view draws through a stand-in renderer that
@@ -101,6 +109,7 @@ vi.mock('../../../src/mapEditor/render/PixiMapRenderer.ts', () =>
       seasons: [] as (number | null)[],
       skies: [] as (SkyWeather | null)[],
       previews: [] as GamePreview[],
+      starts: [] as PlayerStart[],
       announce: (state: string) =>
       {
         this.drawListeners.forEach(listener => listener(state));
@@ -109,12 +118,19 @@ vi.mock('../../../src/mapEditor/render/PixiMapRenderer.ts', () =>
       {
         this.camera = { ...this.camera, zoom };
       },
+      rightClick: (menu: MapContextMenu) =>
+      {
+        this.menuListeners.forEach(listener => listener(menu));
+      },
     };
 
     drawListeners = new Set<(state: string) => void>();
 
-    // no canvas, so the event tools listen for no pointer here; picking still selects through them.
-    canvas = null;
+    menuListeners = new Set<(menu: MapContextMenu) => void>();
+
+    // no canvas, so the event tools listen for no pointer here, unless a test opening the map's menu hands one over;
+    // picking still selects through them.
+    canvas = stand.canvas;
 
     camera = { x: 0, y: 0, zoom: 1 };
 
@@ -128,9 +144,10 @@ vi.mock('../../../src/mapEditor/render/PixiMapRenderer.ts', () =>
       return null;
     }
 
-    onContextMenu(): () => void
+    onContextMenu(listener: (menu: MapContextMenu) => void): () => void
     {
-      return () => undefined;
+      this.menuListeners.add(listener);
+      return () => this.menuListeners.delete(listener);
     }
 
     mount(): void
@@ -217,6 +234,11 @@ vi.mock('../../../src/mapEditor/render/PixiMapRenderer.ts', () =>
     setPreview(preview: GamePreview): void
     {
       this.record.previews.push(preview);
+    }
+
+    setPlayerStart(start: PlayerStart): void
+    {
+      this.record.starts.push(start);
     }
 
     setOverlays(overlays: OverlaySet): void
@@ -347,6 +369,7 @@ describe('MapView', () =>
   {
     stand.renderers.splice(0);
     stand.maps.clear();
+    stand.canvas = null;
   });
 
   afterEach(() =>
@@ -394,7 +417,24 @@ describe('MapView', () =>
     const pages = new WindowPageRule(NO_MODULES);
     const preview = new WindowPreview();
     const landings = landingsHeard();
-    const services = { view: { kind: 'workspace' }, api: null, shell, hub, openDocument, paints, locationPicks, modules: NO_MODULES, clock, pages, preview, landings };
+    const playerStart = new PlayerStartStore();
+    const setPlayerStart = vi.fn(() => Promise.resolve());
+    const services = {
+      view: { kind: 'workspace' },
+      api: null,
+      shell,
+      hub,
+      openDocument,
+      paints,
+      locationPicks,
+      modules: NO_MODULES,
+      clock,
+      pages,
+      preview,
+      landings,
+      playerStart,
+      setPlayerStart,
+    };
     return { ...services, resolveConflict: vi.fn(() => true) } as unknown as MapEditorServices;
   };
 
@@ -675,7 +715,7 @@ describe('MapView', () =>
       .toStrictEqual([ { cell: { x: 2, y: 1 }, zoom: 0.25 } ]);
   });
 
-  it('counts the events selected on its map in the status line, and none selected on another map', async () =>
+  it('names the one event selected on its map in the status line, counts several, and none selected on another map', async () =>
   {
     // Arrange: the chest is picked on map 5.
     stand.maps.set(5, MapDocument.fromJson('map:5', buildMapJson()));
@@ -686,7 +726,7 @@ describe('MapView', () =>
       </MapEditorServicesProvider>
     );
     await waitFor(() => expect(screen.getByTestId('map-selection-count').textContent)
-      .toBe('1 event selected'));
+      .toBe('003 (02,01) - Chest'));
 
     // Act: two events on map 5, then one on another map.
     act(() => selection.select(5, [ 1, 3 ]));
@@ -696,6 +736,27 @@ describe('MapView', () =>
     // Assert.
     expect([ two, screen.getByTestId('map-selection-count').textContent ])
       .toStrictEqual([ '2 events selected', '' ]);
+  });
+
+  it('names the event selected anew in the status line once it is renamed', async () =>
+  {
+    // Arrange: the chest is picked on map 5.
+    const map = MapDocument.fromJson('map:5', buildMapJson());
+    stand.maps.set(5, map);
+    render(
+      <MapEditorServicesProvider services={served()}>
+        <MapView mapId={5} pickedEventId={3} selection={new EventSelection()}/>
+      </MapEditorServicesProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('map-selection-count').textContent)
+      .toBe('003 (02,01) - Chest'));
+
+    // Act.
+    act(() => map.apply({ kind: 'set', path: [ 'events', 3, 'name' ], before: 'Chest', after: 'Gold chest' }));
+
+    // Assert.
+    expect(screen.getByTestId('map-selection-count').textContent)
+      .toBe('003 (02,01) - Gold chest');
   });
 
   it('tells the renderer whether the view is on screen before mounting it, and again each time that changes', () =>
@@ -1489,5 +1550,246 @@ describe('MapView', () =>
         null,
         'The Switches & Variables window was blocked; allow pop-ups for the editor to open it.',
       ]);
+  });
+
+  describe('the start', () =>
+  {
+    /*
+     * Every view of a window marks where a new game starts, handed the start from the window's store when it draws and
+     * again each time the start moves, so a start moved anywhere shows in every view. A still right click on the ground
+     * offers to make that tile the start; doing so writes it through the window's services and says so in the status
+     * line, or says why it was not moved. A blueprint is no map a game can start on, so its menu never offers it.
+     */
+    const START: PlayerStart = { mapId: 5, x: 3, y: 4, characterName: 'Actor1', characterIndex: 2 };
+
+    /**
+     * Opens a map in a view on a canvas, then right-clicks the ground at 3, 4.
+     * @param {MapEditorServices} services The window's services.
+     * @param {number} mapId The map.
+     * @param {(text: string, severity: string) => void} [onNotice] Where the view's notices go; its own status line
+     * when left out.
+     * @returns {Promise<void>} Settles once the map's menu is open.
+     */
+    const rightClickGround = async (
+      services: MapEditorServices,
+      mapId: number,
+      onNotice?: (text: string, severity: string) => void,
+    ): Promise<void> =>
+    {
+      stand.canvas = document.createElement('canvas');
+      stand.maps.set(mapId, MapDocument.fromJson(mapDocumentKey(mapId), buildMapJson()));
+      render(
+        <MapEditorServicesProvider services={services}>
+          <MapView mapId={mapId} onNotice={onNotice}/>
+        </MapEditorServicesProvider>
+      );
+      await waitFor(() => expect(stand.renderers[0]?.overlays.length)
+        .toBe(1));
+      act(() => stand.renderers[0].rightClick({ point: { x: 10, y: 10 }, cell: { x: 3, y: 4 }, eventId: null }));
+    };
+
+    /**
+     * A request a page made of the NW.js shell, as the shell hears it.
+     */
+    type ShellHeard = { readonly type: string; readonly replyTo: string; readonly start?: unknown };
+
+    /**
+     * Builds a window's services under an NW.js shell that has answered, keeping every request the shell hears.
+     * @returns {{ services: MapEditorServices, network: MemoryChannelNetwork, heard: ShellHeard[] }} The services, the
+     * channels between the page and the shell, and the requests heard so far.
+     */
+    const relayed = () =>
+    {
+      const network = new MemoryChannelNetwork();
+      const relay = network.open('jmz-shell');
+      const heard: ShellHeard[] = [];
+      relay.addEventListener('message', event => heard.push(event.data as ShellHeard));
+      const shell = new WindowShell({
+        channel: network.open('jmz-shell'),
+        origin: 'http://127.0.0.1:3000',
+        openWindow: () => null,
+        openChannel: name => network.open(name),
+      });
+      network.flush();
+      relay.postMessage({ type: 'shell-ready' });
+      network.flush();
+      heard.length = 0;
+      const services = { ...served(), shell } as unknown as MapEditorServices;
+      return { services, network, heard };
+    };
+
+    /**
+     * The play requests the shell heard once everything sent has arrived.
+     * @param {ReturnType<typeof relayed>} page The window under the shell.
+     * @returns {ShellHeard[]} The requests.
+     */
+    const playsHeard = (page: ReturnType<typeof relayed>): ShellHeard[] =>
+    {
+      act(() => page.network.flush());
+      return page.heard.filter(request => request.type === 'play');
+    };
+
+    /**
+     * Answers a play request as the NW.js shell does, on the request's own reply channel.
+     * @param {ReturnType<typeof relayed>} page The window under the shell.
+     * @param {ShellHeard} request The request.
+     * @param {string} result What became of the game.
+     */
+    const answerPlay = (page: ReturnType<typeof relayed>, request: ShellHeard, result: string) =>
+    {
+      act(() =>
+      {
+        page.network.open(request.replyTo)
+          .postMessage({ type: 'play-result', result });
+        page.network.flush();
+      });
+    };
+
+    it('hands every view where a new game starts from the start, and again whenever it moves', () =>
+    {
+      // Arrange: two views of one window.
+      const services = served();
+      render(
+        <MapEditorServicesProvider services={services}>
+          <MapView mapId={5}/>
+          <MapView mapId={6}/>
+        </MapEditorServicesProvider>
+      );
+
+      // Act: the start read, as a window reads it once started.
+      act(() => services.playerStart.setStart(START));
+
+      // Assert.
+      expect(stand.renderers.map(renderer => renderer.starts))
+        .toStrictEqual([ [ NO_START, START ], [ NO_START, START ] ]);
+    });
+
+    it('makes the ground tile right-clicked where a new game starts, and says so once it is written', async () =>
+    {
+      // Arrange: map 5 open, its ground at 3, 4 right-clicked.
+      const services = served();
+      await rightClickGround(services, 5);
+
+      // Act.
+      act(() => screen.getByRole('menuitem', { name: 'Set player start here' }).click());
+
+      // Assert.
+      expect(await screen.findByText('A new game starts here now.'))
+        .toBeInTheDocument();
+      expect(vi.mocked(services.setPlayerStart).mock.calls)
+        .toStrictEqual([ [ { mapId: 5, x: 3, y: 4 } ] ]);
+    });
+
+    it('says the start was not moved when the write is refused, in a designer\'s words rather than the server\'s', async () =>
+    {
+      // Arrange: a window whose server cannot read System.json, and says so in a file's name.
+      const setPlayerStart = vi.fn(() => Promise.reject(new Error('System.json could not be read')));
+      const services = { ...served(), setPlayerStart } as unknown as MapEditorServices;
+      await rightClickGround(services, 5);
+
+      // Act.
+      act(() => screen.getByRole('menuitem', { name: 'Set player start here' }).click());
+
+      // Assert.
+      expect(await screen.findByText('The start wasn\'t moved: the game\'s settings couldn\'t be saved.'))
+        .toBeInTheDocument();
+      expect(screen.queryByText(/System\.json/u))
+        .toBeNull();
+    });
+
+    it('offers no start on a blueprint, which is no map a game can start on, nor any play from it', async () =>
+    {
+      // Arrange: a blueprint open as a map under a shell that could play, its ground right-clicked.
+      await rightClickGround(relayed().services, blueprintMapId('k3x9q2mf'));
+
+      // Act: what the ground's menu offers.
+      const offered = screen.getAllByRole('menuitem').map(item => item.textContent);
+
+      // Assert: a blueprint takes no transfers either.
+      expect(offered)
+        .toStrictEqual([ 'New event', 'PasteCtrl+V' ]);
+    });
+
+    describe('playing from a tile', () =>
+    {
+      /*
+       * A still right click on the ground offers to play the game from that tile, once the NW.js shell has answered,
+       * since only the shell can start a game. The play asks the shell for a new game beginning on that tile of that map,
+       * which leaves where a new game starts in the project as it is, and says what became of it. A game already running
+       * goes on where it is, so the view says to close it first. With edits not yet saved it asks first, as the bar's
+       * Play does.
+       */
+      it('offers no play from a tile until the NW.js shell has answered', async () =>
+      {
+        // Arrange: a window in a plain browser, its hello unanswered.
+        await rightClickGround(served(), 5);
+
+        // Act: what the ground's menu offers.
+        const offered = screen.getAllByRole('menuitem').map(item => item.textContent);
+
+        // Assert.
+        expect(offered)
+          .toStrictEqual([ 'New event', 'New transfer…', 'PasteCtrl+V', 'Set player start here' ]);
+      });
+
+      it('plays at once from the tile right-clicked with nothing unsaved, and says so', async () =>
+      {
+        // Arrange: map 5 open under the shell, its ground at 3, 4 right-clicked.
+        const page = relayed();
+        const notice = vi.fn<(text: string, severity: string) => void>();
+        await rightClickGround(page.services, 5, notice);
+
+        // Act.
+        act(() => screen.getByRole('menuitem', { name: 'Playtest from here' }).click());
+        const [ request ] = playsHeard(page);
+        answerPlay(page, request, 'started');
+
+        // Assert.
+        await waitFor(() => expect(notice.mock.calls)
+          .toStrictEqual([ [ 'Playing from here.', 'info' ] ]));
+        expect([ playsHeard(page).length, Object.keys(request), request.start ])
+          .toStrictEqual([ 1, [ 'type', 'replyTo', 'start' ], { mapId: 5, x: 3, y: 4 } ]);
+      });
+
+      it('says to close the game first when it is already running, which goes on where it is', async () =>
+      {
+        // Arrange.
+        const page = relayed();
+        const notice = vi.fn<(text: string, severity: string) => void>();
+        await rightClickGround(page.services, 5, notice);
+        act(() => screen.getByRole('menuitem', { name: 'Playtest from here' }).click());
+        const [ request ] = playsHeard(page);
+
+        // Act.
+        answerPlay(page, request, 'already-running');
+
+        // Assert.
+        await waitFor(() => expect(notice.mock.calls)
+          .toStrictEqual([ [ 'The game is already running, so it can\'t start here. Close it, then play from here again.', 'error' ] ]));
+      });
+
+      it('asks before playing from a tile over unsaved edits, and plays from it once told to', async () =>
+      {
+        // Arrange: another map edited and not saved, and the question asked.
+        const page = relayed();
+        const { hub } = page.services;
+        act(() =>
+        {
+          hub.adopt('map:9', buildMapJson() as unknown as JsonValue);
+          hub.edit('Rename map', [ mapHistoryKey(9) ], tx => tx.set('map:9', [ 'displayName' ], 'Harbor'));
+        });
+        await rightClickGround(page.services, 5);
+        act(() => screen.getByRole('menuitem', { name: 'Playtest from here' }).click());
+        const asked = within(screen.getByRole('dialog')).getByText('Play without your unsaved changes?') !== null;
+        const before = playsHeard(page).length;
+
+        // Act.
+        act(() => within(screen.getByRole('dialog')).getByRole('button', { name: 'Play' }).click());
+
+        // Assert.
+        expect([ asked, before, playsHeard(page).map(request => request.start) ])
+          .toStrictEqual([ true, 0, [ { mapId: 5, x: 3, y: 4 } ] ]);
+      });
+    });
   });
 });

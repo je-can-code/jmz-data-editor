@@ -3,7 +3,7 @@
  */
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { MapEditorApi } from '../../../../src/mapEditor/core/api/MapEditorApi.ts';
 import type { DatabaseNamesJson } from '../../../../src/mapEditor/core/commandList/databaseNames.ts';
@@ -49,7 +49,10 @@ vi.mock('../../../../src/mapEditor/views/locationPicker/LocationPickerDialog.tsx
  * reads "Mixed" rather than any one of their values, even a drop-down choice named by nothing. Pickers name rows
  * and maps once the names arrive and take a typed id until then, and keep a value their list lacks. The graphic
  * picker lists the character sheets, picks one of a sheet's eight characters unless it holds one alone, reads a
- * tile as a tile, and previews the frame the engine would cut from the sheet. The place control picks a map and a
+ * tile as a tile, and previews the frame the engine would cut from the sheet. Once the sheets are listed, its preview
+ * unfolds a gallery of every character, loaded through the panel's own server and opened with the character the
+ * events share marked, and nothing marked while they differ; one click there settles the sheet and the character
+ * together and folds the gallery away, and Escape folds it, picking nothing. The place control picks a map and a
  * tile together by clicking the tile on the map, starting from the place the events share, waiting while they go to
  * different places, and offering nothing without a server to read maps from; a place the player lands on asks the
  * picker to judge every tile as a landing, and any other place asks for any tile at all.
@@ -66,7 +69,29 @@ describe('QuickControl', () =>
   afterEach(() =>
   {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
+
+  /**
+   * Stands in for the layout and drawing jsdom lacks, so the character gallery can unfold: nothing is ever resized,
+   * so the gallery lays out at its default width, and no canvas ever draws, so its characters draw blank.
+   */
+  const allowGallery = () =>
+  {
+    vi.stubGlobal('ResizeObserver', class
+    {
+      observe(): void
+      {
+        // nothing is ever resized here.
+      }
+
+      disconnect(): void
+      {
+        // nothing to stop watching.
+      }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => null) as unknown as HTMLCanvasElement['getContext']);
+  };
 
   /**
    * Builds a shared field.
@@ -319,6 +344,106 @@ describe('QuickControl', () =>
     // Assert: the right-facing row, third frame.
     expect([ frame.style.width, frame.style.height, frame.style.backgroundPosition, frame.style.backgroundSize ])
       .toStrictEqual([ '48px', '48px', '-96px -96px', '144px 192px' ]);
+  });
+
+  it('keeps the preview a plain picture until the sheets are listed', () =>
+  {
+    // Arrange: nothing beyond a page showing a character, with no sheets listed yet.
+
+    // Act.
+    renderControl(fieldOf({ kind: 'graphic' }, { characterName: 'People1', characterIndex: 2, tileId: 0 }, 'Graphic'));
+
+    // Assert: the preview is there, but nothing offers to browse.
+    expect([ screen.queryByTestId('graphic-preview') !== null, screen.queryByRole('button', { name: 'Browse characters' }) ])
+      .toStrictEqual([ true, null ]);
+  });
+
+  it('unfolds a gallery from the preview, where one click settles a character over a tile and folds it away', async () =>
+  {
+    // Arrange: a page showing a tile, its gallery unfolded from the preview.
+    allowGallery();
+    const field = fieldOf({ kind: 'graphic' }, { characterName: '', characterIndex: 0, tileId: 423 }, 'Graphic');
+    const { onChange } = renderControl(field, { sheets: [ '$Hero', 'People1' ] });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse characters' }));
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'People1 3' }));
+
+    // Assert: the tile gives way to the character, and the gallery folds.
+    expect(onChange.mock.calls)
+      .toStrictEqual([ [ { characterName: 'People1', characterIndex: 2, tileId: 0 } ] ]);
+    await waitFor(() =>
+    {
+      expect(screen.queryByLabelText('Find a character'))
+        .toBeNull();
+    });
+  });
+
+  it('opens the gallery with the character the page shows marked', () =>
+  {
+    // Arrange: a page showing the third character of a sheet of eight, beside a big sheet.
+    allowGallery();
+    renderControl(fieldOf({ kind: 'graphic' }, { characterName: 'People1', characterIndex: 2, tileId: 0 }, 'Graphic'), { sheets: [ '$Hero', 'People1' ] });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Browse characters' }));
+
+    // Assert: only that character is marked, not its neighbours on the sheet or the hero.
+    expect(screen.getAllByRole('button', { pressed: true }).map(button => button.getAttribute('aria-label')))
+      .toStrictEqual([ 'People1 3' ]);
+  });
+
+  it('opens the gallery with nothing marked for events showing different pictures', () =>
+  {
+    // Arrange: events holding different pictures.
+    allowGallery();
+    renderControl(fieldOf({ kind: 'graphic' }, null, 'Graphic'), { sheets: [ '$Hero', 'People1' ] });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Browse characters' }));
+
+    // Assert: all nine characters are offered, and none of them is marked.
+    expect([ screen.getAllByRole('button', { pressed: false }).length, screen.queryAllByRole('button', { pressed: true }) ])
+      .toStrictEqual([ 9, [] ]);
+  });
+
+  it('loads the gallery\'s sheets through the panel\'s own server', async () =>
+  {
+    // Arrange: a server that notes every sheet it is asked for.
+    allowGallery();
+    const loadImage = vi.fn(async () => null);
+    renderControl(fieldOf({ kind: 'graphic' }, null, 'Graphic'), { api: { loadImage } as unknown as MapEditorApi, sheets: [ '$Hero', '$Cat' ] });
+
+    // Act.
+    fireEvent.click(screen.getByRole('button', { name: 'Browse characters' }));
+    await act(async () =>
+    {
+      await Promise.resolve();
+    });
+
+    // Assert.
+    expect(loadImage.mock.calls)
+      .toStrictEqual([ [ 'characters', '$Hero' ], [ 'characters', '$Cat' ] ]);
+  });
+
+  it('folds the gallery away on Escape, picking nothing', async () =>
+  {
+    // Arrange: the gallery unfolded from the preview.
+    allowGallery();
+    const { onChange } = renderControl(fieldOf({ kind: 'graphic' }, { characterName: '$Hero', characterIndex: 0, tileId: 0 }, 'Graphic'), { sheets: [ '$Hero', 'People1' ] });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse characters' }));
+
+    // Act.
+    fireEvent.keyDown(screen.getByLabelText('Find a character'), { key: 'Escape' });
+
+    // Assert.
+    await waitFor(() =>
+    {
+      expect(screen.queryByLabelText('Find a character'))
+        .toBeNull();
+    });
+    expect(onChange.mock.calls)
+      .toStrictEqual([]);
   });
 
   it('picks a map and a tile together on the map, starting from the place the events share', () =>

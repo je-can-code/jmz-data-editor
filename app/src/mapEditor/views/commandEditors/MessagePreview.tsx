@@ -62,6 +62,20 @@ const NAMED_CODES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Names one code for its chip from what the editor around the preview knows, such as who a bubble floats over.
+ * @param {string} code The code's name, upper-cased.
+ * @param {string | null} argument What its brackets hold, or null for a code without them.
+ * @returns {string | null} The chip's words, or null for a code the chip words itself.
+ */
+type CodeDescriber = (code: string, argument: string | null) => string | null;
+
+/**
+ * Names no code, for a preview with nothing around it that knows more than the preview does.
+ * @returns {null} Always null.
+ */
+const NO_DESCRIPTIONS: CodeDescriber = () => null;
+
+/**
  * Reads the project's text colours from its window skin, where MZ reads them: a grid of 32 swatches below the
  * frame. Falls back to MZ's default colours until it has, or when the image cannot be read.
  * @returns {readonly string[]} The 32 text colours.
@@ -193,13 +207,15 @@ const Icon = (props: { index: number; url: string | null }) =>
 
 /**
  * Draws a code the preview does not draw as text: a small marker for timing codes, a chip naming what a database
- * or plugin code will show, and the code itself for anything else.
- * @param {{ token: Extract<MessageToken, { kind: 'code' }> }} props The code.
+ * or plugin code will show, in the words of the editor around the preview where it knows more, and the code itself for
+ * anything else.
+ * @param {{ token: Extract<MessageToken, { kind: 'code' }>, describeCode: CodeDescriber }} props The code, and what names
+ * it from what the editor around the preview knows.
  * @returns {React.JSX.Element} The marker.
  */
-const CodeMarker = (props: { token: Extract<MessageToken, { kind: 'code' }> }) =>
+const CodeMarker = (props: { token: Extract<MessageToken, { kind: 'code' }>; describeCode: CodeDescriber }) =>
 {
-  const { token } = props;
+  const { token, describeCode } = props;
   const timing = TIMING_CODES[token.code];
   if (timing !== undefined)
   {
@@ -207,8 +223,13 @@ const CodeMarker = (props: { token: Extract<MessageToken, { kind: 'code' }> }) =
   }
 
   const named = NAMED_CODES[token.code];
+  const described = describeCode(token.code, token.argument);
   let label = token.raw;
-  if (token.code === 'MORE')
+  if (described !== null)
+  {
+    label = described;
+  }
+  else if (token.code === 'MORE')
   {
     label = 'continues into the next message';
   }
@@ -228,11 +249,13 @@ const CodeMarker = (props: { token: Extract<MessageToken, { kind: 'code' }> }) =
  * Previews a message the way the window draws it: colours, icons, sizes and J-Message's styles applied, and
  * everything whose value only the game knows (a variable, an actor's name) shown as a chip saying what goes
  * there. Timing codes show as small marks.
- * @param {{ text: string }} props The message, its lines joined with line breaks.
+ * @param {{ text: string, describeCode?: CodeDescriber }} props The message, its lines joined with line breaks, and what
+ * names a code's chip from what the editor around the preview knows, such as who a bubble floats over.
  * @returns {React.JSX.Element} The preview.
  */
-const MessagePreview = (props: { text: string }) =>
+const MessagePreview = (props: { text: string; describeCode?: CodeDescriber }) =>
 {
+  const { describeCode = NO_DESCRIPTIONS } = props;
   const { api } = useEditorEnvironment();
   const colors = useTextColors();
   const tokens = useMemo(() => tokenizeMessage(props.text), [ props.text ]);
@@ -270,7 +293,7 @@ const MessagePreview = (props: { text: string }) =>
     }
 
     const drawsNothing = [ 'C', '{', '}', 'FS', '*', '_', '~', '%', '=', '+' ].includes(token.code);
-    return drawsNothing ? null : <CodeMarker key={key} token={token}/>;
+    return drawsNothing ? null : <CodeMarker key={key} token={token} describeCode={describeCode}/>;
   });
 
   return (
@@ -291,3 +314,4 @@ const MessagePreview = (props: { text: string }) =>
 };
 
 export { MessagePreview };
+export type { CodeDescriber };

@@ -320,17 +320,62 @@ function playtestProfileDirectory(cacheRoot, projectRoot)
 }
 
 /**
- * Builds the arguments that start a project's playtest on the editor's own NW.js: the game's folder, 'test', then the
- * playtest's profile. RPG Maker reads test mode from the first argument after the folder and no other, and NW.js leaves
- * Chromium's switches among those arguments, so 'test' comes straight after the folder: a switch placed before it would
- * take its place, and the game would start without its debug screen and DevTools.
+ * Builds the arguments that start a project's playtest on the editor's own NW.js: the game's folder, its options, then
+ * the playtest's profile. RPG Maker reads its options from the first argument after the folder and no other, and NW.js
+ * leaves Chromium's switches among those arguments, so the options come straight after the folder: a switch placed
+ * before them would take their place, and the game would start without its debug screen and DevTools.
  * @param {string} projectRoot The project's folder.
  * @param {string} profileDirectory The playtest's profile folder.
+ * @param {string} option The game's options, from playtestOption.
  * @returns {string[]} The arguments for the NW.js binary.
  */
-function playArguments(projectRoot, profileDirectory)
+function playArguments(projectRoot, profileDirectory, option)
 {
-  return [ projectRoot, 'test', `--user-data-dir=${profileDirectory}` ];
+  return [ projectRoot, option, `--user-data-dir=${profileDirectory}` ];
+}
+
+/**
+ * Reports whether a page asked for a start the game can begin a new game on: a map numbered 1 or more, and a column
+ * and a row of 0 or more, each a whole number small enough to be written out in plain digits.
+ * @param {unknown} start What the page sent.
+ * @returns {boolean} True only for such a start.
+ */
+function isPlaytestStart(start)
+{
+  if (typeof start !== 'object' || start === null)
+  {
+    return false;
+  }
+
+  const { mapId, x, y } = start;
+  return Number.isSafeInteger(mapId) && mapId >= 1
+    && Number.isSafeInteger(x) && x >= 0
+    && Number.isSafeInteger(y) && y >= 0;
+}
+
+/**
+ * Builds the one option a playtest's game reads, which RPG Maker splits on '&': exactly 'test' for a plain Play, and
+ * for a Play from a tile, 'test' followed by where a new game starts, which the game honors in a playtest alone and
+ * never writes anywhere. A start the game cannot begin on gives null rather than a plain 'test': the game would quietly
+ * begin where the database says, and the person would be playing from somewhere they never asked for.
+ * @param {unknown} start Where the page asked the game to start, as { mapId, x, y }, or undefined for a plain Play.
+ * @returns {string | null} The option, or null for a start the game cannot begin on.
+ */
+function playtestOption(start)
+{
+  // a plain play sends the one option it always has.
+  if (start === undefined)
+  {
+    return 'test';
+  }
+
+  // a start the game would ignore is refused here, where the person can still be told.
+  if (isPlaytestStart(start) === false)
+  {
+    return null;
+  }
+
+  return `test&startMapId=${start.mapId}&startX=${start.x}&startY=${start.y}`;
 }
 
 /**
@@ -876,6 +921,7 @@ module.exports = {
   playArguments,
   playOutcome,
   playReplyChannel,
+  playtestOption,
   playtestProfileDirectory,
   playtestSpawnOptions,
   problemText,

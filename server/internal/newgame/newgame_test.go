@@ -49,6 +49,49 @@ func TestReadSeatsTheStartingPartyWhoseRowsExist(t *testing.T) {
 	}
 }
 
+// TestReadStartsWhereSystemSaysDrawnAsTheLeader covers the start: System.json's map and tile, drawn as
+// the first actor seated. Actor 2 heads the starting party but has no row, so actor 3, seated first, is
+// the leader; actor 1 has a row and a look of its own but is not in the party, and must not be drawn.
+func TestReadStartsWhereSystemSaysDrawnAsTheLeader(t *testing.T) {
+	// Arrange.
+	root := t.TempDir()
+	writeDataFile(t, root, "System.json", `{"partyMembers":[2,3],"startMapId":476,"startX":17,"startY":20}`)
+	writeDataFile(t, root, "Actors.json", `[null,{"id":1,"characterName":"Actor1","characterIndex":5},null,{"id":3,"characterName":"$Jerald","characterIndex":0}]`)
+
+	// Act.
+	newGame, err := Read(root)
+
+	// Assert.
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := Start{MapId: 476, X: 17, Y: 20, CharacterName: "$Jerald", CharacterIndex: 0}
+	if newGame.Start != expected {
+		t.Errorf("started at %+v", newGame.Start)
+	}
+}
+
+// TestReadStartsWithNoLeaderWhenNobodyIsSeated covers a starting party of nobody: the start tile still
+// reads, and the player has no picture, as the engine leaves it.
+func TestReadStartsWithNoLeaderWhenNobodyIsSeated(t *testing.T) {
+	// Arrange: actor 1 has a look, but the party seats nobody.
+	root := t.TempDir()
+	writeDataFile(t, root, "System.json", `{"partyMembers":[],"startMapId":4,"startX":5,"startY":6}`)
+	writeDataFile(t, root, "Actors.json", `[null,{"id":1,"characterName":"Actor1","characterIndex":5}]`)
+
+	// Act.
+	newGame, err := Read(root)
+
+	// Assert.
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := Start{MapId: 4, X: 5, Y: 6, CharacterName: "", CharacterIndex: 0}
+	if newGame.Start != expected {
+		t.Errorf("started at %+v", newGame.Start)
+	}
+}
+
 // TestReadStartsWithNobodyWithoutTheFiles covers a project with no System.json, and one with no
 // Actors.json: an empty party, never null.
 func TestReadStartsWithNobodyWithoutTheFiles(t *testing.T) {

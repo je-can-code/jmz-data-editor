@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useContext, useId } from 'react';
 import {
   Autocomplete,
   Box,
@@ -25,7 +25,9 @@ import { FilePicker } from '../files/FilePicker.tsx';
 import { PlaySoundButton } from '../files/PlaySoundButton.tsx';
 import { useToldMessage } from '../windowTelling.ts';
 import { CommitTextField } from './CommitTextField.tsx';
-import type { SoundPlayer } from './commandListResources.ts';
+import { MapEventsContext, type SoundPlayer } from './commandListResources.ts';
+import { MapCharacterPicker } from './MapCharacterPicker.tsx';
+import { ToneControl } from './ToneControl.tsx';
 
 /**
  * What every input control takes.
@@ -261,9 +263,10 @@ const IdControl = (props: FieldControlProps) =>
 };
 
 /**
- * Picks the character a command acts on: the player, the event running it, or another event by id. A field whose
- * lowest id is this event (Set Event Location only ever moves events) leaves the player out, unless the command
- * already names the player, which stays offered so showing the control never changes the command.
+ * Picks the character a command acts on: the player, the event running it, or another event, which a list on a map
+ * offers by name and a list on no map (a common event's) takes by id. A field whose lowest id is this event (Set Event
+ * Location only ever moves events) leaves the player out, unless the command already names the player, which stays
+ * offered so showing the control never changes the command.
  * @param {FieldControlProps} props The control's props.
  * @returns {React.JSX.Element} The control.
  */
@@ -271,8 +274,16 @@ const CharacterControl = (props: FieldControlProps) =>
 {
   const { field, value, onChange } = props;
   const labelId = useId();
+  const events = useContext(MapEventsContext);
   const id = numberOf(value) ?? 0;
   const offersPlayer = (field.min ?? -1) < 0 || id < 0;
+
+  // on a map, every event is offered by name in one list, the player and this event among them.
+  if (events !== null)
+  {
+    return <MapCharacterPicker label={field.label} value={id} offersPlayer={offersPlayer} events={events} width={'100%'} onChange={onChange}/>;
+  }
+
   let choice = 'event';
   if (id < 0)
   {
@@ -370,19 +381,24 @@ const AudioControl = (props: FieldControlProps) =>
 };
 
 /**
- * Edits a tone or a color, channel by channel. A tone's channels run from -255, and its fourth is gray; a color's
- * run from 0, and its fourth is strength.
+ * Edits a tone or a color. A tone, whose channels run from -255, gets the tone editor, with its sliders, MZ's buttons and
+ * a preview (see {@link ToneControl}); a color, such as a flash's, runs from 0, and is edited channel by channel, its
+ * fourth being strength.
  * @param {FieldControlProps} props The control's props.
  * @returns {React.JSX.Element} The control.
  */
 const ColorControl = (props: FieldControlProps) =>
 {
   const { field, value, onChange } = props;
+  if ((field.min ?? 0) < 0)
+  {
+    return <ToneControl {...props}/>;
+  }
+
   const channels = Array.isArray(value)
     ? value
     : [ 0, 0, 0, 0 ];
-  const tone = (field.min ?? 0) < 0;
-  const labels = [ 'Red', 'Green', 'Blue', tone ? 'Gray' : 'Strength' ];
+  const labels = [ 'Red', 'Green', 'Blue', 'Strength' ];
   return (
     <Box>
       <Box sx={{ typography: 'caption', color: 'text.secondary', mb: 0.5 }}>{field.label}</Box>
@@ -566,14 +582,15 @@ const FieldControl = (props: FieldControlProps) =>
 };
 
 /**
- * Reports whether a field's control wants a whole row of the form to itself.
+ * Reports whether a field's control wants a whole row of the form to itself. A character does, since on a map it names
+ * each event by id, tile and name, which a narrow cell would cut short in the box and wrap in the list.
  * @param {CommandField} field The field.
- * @returns {boolean} True for text over several lines, sounds, lists and JSON.
+ * @returns {boolean} True for text over several lines, sounds, lists, JSON, colors and characters.
  */
 const isWideField = (field: CommandField): boolean =>
 {
   return field.lines !== undefined
-    || [ 'multiline', 'audio', 'list', 'json', 'struct', 'color' ].includes(field.kind);
+    || [ 'multiline', 'audio', 'list', 'json', 'struct', 'color', 'event' ].includes(field.kind);
 };
 
 export { FieldControl, isWideField };

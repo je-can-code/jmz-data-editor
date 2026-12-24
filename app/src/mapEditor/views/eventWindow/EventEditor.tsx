@@ -5,7 +5,7 @@ import { BLUEPRINTS_DOCUMENT, blueprintIn } from '../../core/blueprints/blueprin
 import { copiesLeftWords } from '../../core/blueprints/copiesLeft.ts';
 import { noteBoxOf } from '../../core/blueprints/copyActions.ts';
 import type { DocumentHub } from '../../core/history/DocumentHub.ts';
-import { blueprintIdOfMap } from '../../core/model/documentKeys.ts';
+import { blueprintIdOfMap, type MapDocumentKey } from '../../core/model/documentKeys.ts';
 import {
   pageListPath,
   readTargetEvent,
@@ -19,19 +19,20 @@ import {
 } from '../../core/eventWindow/eventWindowTarget.ts';
 import type { MapEditorApi } from '../../core/api/MapEditorApi.ts';
 import { namedRows } from '../../core/commandList/databaseNames.ts';
+import { labelOfEvent, mapEventChoices } from '../../core/commandList/mapEventChoices.ts';
 import { parseEventMovement, type EventMovementFields } from '../../core/eventPage/eventMovement.ts';
 import { saveTargetMap } from '../../core/eventWindow/eventWindowSave.ts';
 import { setPageCondition, type ConditionChange } from '../../core/eventWindow/pageConditions.ts';
 import { editPageItself, pageKey, placeOfShownPage, shownPageAt, type ShownPage } from '../../core/eventWindow/pageIdentity.ts';
 import { setPageImage, setPageMovement, setPageOption, setPagePriority, setPageTrigger } from '../../core/eventWindow/pageSettings.ts';
 import { loadTilesetRow } from '../../core/eventWindow/tilesetRow.ts';
-import type { RmmzEventImage, RmmzTileset } from '../../core/model/rmmzTypes.ts';
+import type { RmmzEventImage, RmmzMapEvent, RmmzTileset } from '../../core/model/rmmzTypes.ts';
 import { HistoryRouter, type HistoryOutcome } from '../../core/workspace/HistoryRouter.ts';
 import { useMapEditorServices } from '../../services/MapEditorServicesContext.tsx';
 import { CopyPanel } from '../blueprintCopy/CopyPanel.tsx';
 import { EditorEnvironmentProvider, type HandBuiltEditorEnvironment } from '../commandEditors/editorEnvironment.tsx';
 import { CommandList } from '../commandList/CommandList.tsx';
-import { useCommandListResources } from '../commandList/commandListResources.ts';
+import { MapEventsContext, TonePreviewContext, useCommandListResources, type TonePreviewMap } from '../commandList/commandListResources.ts';
 import { useDocumentRevision, useHubChanges } from '../commandList/useCommandListState.ts';
 import { commitTyping } from '../commitTyping.ts';
 import { GraphicPicker } from '../eventPage/GraphicPicker.tsx';
@@ -112,6 +113,24 @@ const useTilesetRow = (api: MapEditorApi | null, tilesetId: number): RmmzTileset
   return loaded !== null && loaded.id === tilesetId
     ? loaded.row
     : null;
+};
+
+/**
+ * Says where the event stands for a tone's preview to show the map around it, tinted: the map, the event's tile, and the
+ * map's tileset once read. It is made again only when the event moves or the tileset arrives, so the preview draws the
+ * map again only then, never on every change the window draws for.
+ * @param {DocumentHub} hub The window's hub, holding the map while the event is on it.
+ * @param {MapDocumentKey} key The map's document.
+ * @param {RmmzMapEvent | null} event The event, or null once it is gone from the map.
+ * @param {RmmzTileset | null} tileset The map's tileset, or null until it arrives.
+ * @returns {TonePreviewMap | null} Where the event stands, or null once it is gone.
+ */
+const useTonePreviewMap = (hub: DocumentHub, key: MapDocumentKey, event: RmmzMapEvent | null, tileset: RmmzTileset | null): TonePreviewMap | null =>
+{
+  const gone = event === null;
+  const x = gone ? 0 : event.x;
+  const y = gone ? 0 : event.y;
+  return useMemo(() => (gone ? null : { map: hub.map(key), cell: { x, y }, tileset }), [ hub, key, gone, x, y, tileset ]);
 };
 
 /**
@@ -203,7 +222,7 @@ const EventEditor = (props: { readonly target: EventWindowTarget; readonly onClo
   }, [ telling ]);
 
   const event = readTargetEvent(hub, target);
-  const eventName = event === null ? null : event.name;
+  const eventName = event === null ? null : labelOfEvent(hub.map(key), event);
   const mapName = mapNameOf(hub, target.mapId, names?.maps ?? null);
   useReadyMark(event !== null);
 
@@ -220,10 +239,13 @@ const EventEditor = (props: { readonly target: EventWindowTarget; readonly onClo
   // a change to a blueprint that could not be written says why too.
   useEffect(() => (blueprintWriter === null ? undefined : blueprintWriter.onProblem(message => setNotice({ message, severity: 'error' }))), [ blueprintWriter, setNotice ]);
 
-  // an event on the map means its map is held; the picker's tileset follows the map's own.
+  // an event on the map means its map is held; the picker's tileset follows the map's own, and a tone's preview draws
+  // the map around the event with it.
   const tileset = useTilesetRow(api, event === null ? 0 : hub.map(key).tilesetId);
+  const tonePreview = useTonePreviewMap(hub, key, event, tileset);
 
-  // the window's title names the event and its map, so a row of event windows reads as the events they edit.
+  // the window's title names the event, by its id, its tile and its name as the pickers do, and its map, so a row of
+  // event windows reads as the events they edit and a copied event's window says which copy it is.
   useEffect(() =>
   {
     if (eventName !== null)
@@ -375,6 +397,11 @@ const EventEditor = (props: { readonly target: EventWindowTarget; readonly onClo
     );
   }
 
+  // a command on this map can name any of its events, so its character pickers offer them, and its rows name them, by
+  // id, tile and name. They are read each time the window draws, which every change to the map makes it do, so an event
+  // added, moved or renamed shows as it stands.
+  const mapEvents = mapEventChoices(hub.map(key));
+
   // the page shown is followed by the page itself, wherever pages added or taken away in front of it have moved it.
   const pageIndex = placeOfShownPage(event.pages, shown);
   const page = event.pages[pageIndex];
@@ -475,13 +502,17 @@ const EventEditor = (props: { readonly target: EventWindowTarget; readonly onClo
           <KindPageSection target={target} event={event} pageIndex={pageIndex}/>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', p: 1 }}>
-          <CommandList
-            key={shownKey}
-            documentKey={key}
-            path={pageListPath(target, pageIndex)}
-            histories={[ history ]}
-            label={`Commands of page ${pageIndex + 1}`}
-          />
+          <MapEventsContext.Provider value={mapEvents}>
+            <TonePreviewContext.Provider value={tonePreview}>
+              <CommandList
+                key={shownKey}
+                documentKey={key}
+                path={pageListPath(target, pageIndex)}
+                histories={[ history ]}
+                label={`Commands of page ${pageIndex + 1}`}
+              />
+            </TonePreviewContext.Provider>
+          </MapEventsContext.Provider>
         </Box>
       </Box>
       <Snackbar

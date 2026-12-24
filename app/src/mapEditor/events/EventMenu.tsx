@@ -21,19 +21,34 @@ type EventMenuProps = {
    * @param {MapCell} cell The tile.
    */
   readonly onNewTransfer?: (cell: MapCell) => void;
+
+  /**
+   * Makes a tile where a new game starts, or is left out where no start can be set: on a blueprint, which is no map the
+   * game can start on, or with no project server to write through.
+   * @param {MapCell} cell The tile.
+   */
+  readonly onSetStart?: (cell: MapCell) => void;
+
+  /**
+   * Plays the game from a tile, leaving where a new game starts as it is, or is left out where nothing can play it: in a
+   * plain browser, on a blueprint.
+   * @param {MapCell} cell The tile.
+   */
+  readonly onPlayHere?: (cell: MapCell) => void;
 };
 
 /**
  * The menu a still right click opens on a map. On an event it offers to edit, cut, copy, duplicate and delete what is
  * selected (the event clicked is selected first, when it was not), a cut or a copy becoming a stamp; on the ground, to
- * place a new event there, to place a transfer from there (a door, or a strip along the edge it lies on), or to paste the
- * newest stamp with its top-left corner on that tile. Each item names the keys that do the same.
+ * place a new event there, to place a transfer from there (a door, or a strip along the edge it lies on), to paste the
+ * newest stamp with its top-left corner on that tile, to make that tile where a new game starts, or to play the game
+ * from it. Each item names the keys that do the same.
  * @param {EventMenuProps} props Where, what is selected, and the tools.
  * @returns {React.JSX.Element} The menu, closed while nothing asked for it.
  */
 const EventMenu = (props: EventMenuProps) =>
 {
-  const { request, selectedCount, tools, stampTools, onClose, onNewTransfer } = props;
+  const { request, selectedCount, tools, stampTools, onClose, onNewTransfer, onSetStart, onPlayHere } = props;
 
   /**
    * Builds one menu item that closes the menu and then acts.
@@ -64,6 +79,25 @@ const EventMenu = (props: EventMenuProps) =>
     promise?.catch(() => undefined);
   };
 
+  /**
+   * Builds the items that start the game on a tile, beneath a divider: making it where a new game starts, and playing
+   * from it. None on no tile, and each only where it can happen.
+   * @param {MapCell | null} at The tile, or null beside the map.
+   * @returns {React.JSX.Element[]} The items.
+   */
+  const startItems = (at: MapCell | null) =>
+  {
+    const offered = at === null
+      ? []
+      : [
+        ...(onSetStart === undefined ? [] : [ item('Set player start here', () => onSetStart(at)) ]),
+        ...(onPlayHere === undefined ? [] : [ item('Playtest from here', () => onPlayHere(at)) ]),
+      ];
+    return offered.length === 0
+      ? []
+      : [ <Divider key={'start-divider'}/>, ...offered ];
+  };
+
   const count = selectedCount > 1 ? ` ${eventsPhrase(selectedCount)}` : '';
   const eventId = request?.eventId ?? null;
   const cell = request?.cell ?? null;
@@ -72,6 +106,7 @@ const EventMenu = (props: EventMenuProps) =>
       ...(cell === null ? [] : [ item('New event', () => tools?.createAt(cell)) ]),
       ...(cell === null || onNewTransfer === undefined ? [] : [ item('New transfer…', () => onNewTransfer(cell)) ]),
       item('Paste', () => run(stampTools?.pasteFromClipboard(cell)), 'Ctrl+V'),
+      ...startItems(cell),
     ]
     : [
       item('Edit event', () => tools?.open(eventId), 'Enter'),

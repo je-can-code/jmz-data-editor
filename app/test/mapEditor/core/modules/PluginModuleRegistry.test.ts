@@ -58,6 +58,9 @@ import type { PluginsJsEntry } from '../../../../src/services/plugins/PluginsJsR
  * reads its lights, named under its own id; listed while it is on, in the order the modules added them, and taken back
  * when it switches off.
  *
+ * A module may add a setting to every Show Text command, as J-Message-Bubbles adds who a message floats over, named under
+ * its own id; listed while it is on, in the order the modules added them, and taken back when it switches off.
+ *
  * A module may give event pages areas, as J-Pixelistics does, named under its own id: a page's area is the first active
  * module's that reads one for it, none while no module does, and the registry's reading follows the modules as they
  * stand, so a reader handed on before a module switches off reads nothing of it after.
@@ -391,6 +394,7 @@ describe('PluginModuleRegistry', () =>
       { id: 'l', title: 'L', plugins: [], register: add => add.skyReader({ id: 'lighting.sky', follows: 'x', does: 'x' }) },
       { id: 'm', title: 'M', plugins: [], register: add => add.commentTag({ id: 'lighting.light', read: () => [], write: text => text }) },
       { id: 'n', title: 'N', plugins: [], register: add => add.eventArea({ id: 'core.area', read: () => null }) },
+      { id: 'o', title: 'O', plugins: [], register: add => add.messageSetting({ id: 'bubbles.over', component: () => null, describeCode: () => null }) },
     ];
 
     // Act.
@@ -425,6 +429,8 @@ describe('PluginModuleRegistry', () =>
       .toThrow('m can only add comment tags whose id starts with "m.", not lighting.light');
     expect(failures[13])
       .toThrow('n can only add event areas whose id starts with "n.", not core.area');
+    expect(failures[14])
+      .toThrow('o can only add message settings whose id starts with "o.", not bubbles.over');
   });
 
   describe('configs read on demand', () =>
@@ -987,6 +993,54 @@ describe('PluginModuleRegistry', () =>
 
       // Assert.
       expect([ listed, registry.commentTags() ])
+        .toStrictEqual([ 1, [] ]);
+    });
+  });
+
+  describe('messageSettings', () =>
+  {
+    /**
+     * A module adding one setting of its own to Show Text, once its plugin is on.
+     * @param {string} id The module.
+     * @param {string} pluginName The plugin it needs.
+     * @returns {PluginModule} The module.
+     */
+    const setting = (id: string, pluginName: string): PluginModule => ({
+      id,
+      title: id,
+      plugins: [ pluginName ],
+      register: contributions => contributions.messageSetting({ id: `${id}.setting`, component: () => null, describeCode: () => null }),
+    });
+
+    it('lists the message settings of the active modules in the order they added them, and none while they are off', () =>
+    {
+      // Arrange: two modules adding settings, and a registry where neither is on.
+      const modules = [ setting('bubbles', 'J-Message-Bubbles'), setting('jabs', 'J-ABS') ];
+      const both = new PluginModuleRegistry(new CommandCatalog());
+      const neither = new PluginModuleRegistry(new CommandCatalog());
+
+      // Act.
+      both.activate(modules, [ plugin('j/message/ext/J-Message-Bubbles', true), plugin('j/abs/J-ABS', true) ]);
+      neither.activate(modules, [ plugin('j/message/ext/J-Message-Bubbles', false) ]);
+
+      // Assert.
+      expect([ both.messageSettings().map(added => added.id), neither.messageSettings() ])
+        .toStrictEqual([ [ 'bubbles.setting', 'jabs.setting' ], [] ]);
+    });
+
+    it('takes a module\'s message settings back once it switches off', () =>
+    {
+      // Arrange: the module on.
+      const bubbles = setting('bubbles', 'J-Message-Bubbles');
+      const registry = new PluginModuleRegistry(new CommandCatalog());
+      registry.activate([ bubbles ], [ plugin('j/message/ext/J-Message-Bubbles', true) ]);
+      const listed = registry.messageSettings().length;
+
+      // Act.
+      registry.activate([ bubbles ], [ plugin('j/message/ext/J-Message-Bubbles', false) ]);
+
+      // Assert.
+      expect([ listed, registry.messageSettings() ])
         .toStrictEqual([ 1, [] ]);
     });
   });

@@ -474,10 +474,11 @@ function listFolder(folder)
  * a game started from a terminal does, and closing the editor never ends a playtest; the watch only listens for its
  * exit, and never holds it.
  * @param {string} projectRoot The project's folder.
+ * @param {string} option The game's options, from playtestOption.
  * @returns {Promise<{ outcome: string, projectRoot: string, args: string[] }>} What became of it, and the arguments
  * it was started with, none when nothing was.
  */
-function launchPlaytest(projectRoot)
+function launchPlaytest(projectRoot, option)
 {
   const profile = rules.playtestProfileDirectory(rules.cacheDirectory(process.env, os.homedir()), projectRoot);
 
@@ -487,7 +488,7 @@ function launchPlaytest(projectRoot)
     return Promise.resolve({ outcome: 'already-running', projectRoot, args: [] });
   }
 
-  const args = rules.playArguments(projectRoot, profile);
+  const args = rules.playArguments(projectRoot, profile, option);
   const game = spawn(process.execPath, args, rules.playtestSpawnOptions());
 
   // the shell lets go of the game too, so the shell's own exit never waits on it.
@@ -531,10 +532,11 @@ function launchPlaytest(projectRoot)
  * Plays the open project: asks the API which project that is, refuses a folder with no game in it, and otherwise
  * launches its playtest, or finds it already running.
  * @param {string} apiBase The API's origin.
+ * @param {string} option The game's options, from playtestOption.
  * @returns {Promise<{ outcome: string, projectRoot: string, args: string[] }>} What became of it, and the arguments
  * the game was started with, none when nothing was.
  */
-async function playOpenProject(apiBase)
+async function playOpenProject(apiBase, option)
 {
   const projectRoot = await openProjectRoot(apiBase);
   if (projectRoot === '')
@@ -547,12 +549,14 @@ async function playOpenProject(apiBase)
     return { outcome: 'not-a-game', projectRoot, args: [] };
   }
 
-  return launchPlaytest(projectRoot);
+  return launchPlaytest(projectRoot, option);
 }
 
 /**
  * Answers a page's Play on the reply channel the page opened for it: what became of the open project's playtest. A
- * request naming no proper reply channel is refused before anything is asked or launched.
+ * request naming no proper reply channel is refused before anything is asked or launched. A Play from a tile carries
+ * where the game starts, and one asking for a start the game cannot begin on is answered as failed, never played from
+ * the database's start instead.
  * @param {object} win The hidden relay window.
  * @param {object} request The page's request.
  * @param {string} apiBase The API's origin.
@@ -567,7 +571,15 @@ async function answerPlay(win, request, apiBase)
     return;
   }
 
-  const played = await playOpenProject(apiBase);
+  const option = rules.playtestOption(request.start);
+  if (option === null)
+  {
+    log('refused-play-start', { start: request.start });
+    answerOn(win, replyTo, { type: 'play-result', result: 'failed' });
+    return;
+  }
+
+  const played = await playOpenProject(apiBase, option);
   log('play', played);
   answerOn(win, replyTo, { type: 'play-result', result: played.outcome });
 }

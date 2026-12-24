@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import type { PluginsJsEntry } from '../../../services/plugins/PluginsJsReader.ts';
 import type { CommentTagDefinition } from '../blueprints/blueprintFields.ts';
+import type { NamedRow } from '../commandList/databaseNames.ts';
+import type { CharacterChoice } from '../commandList/mapEventChoices.ts';
 import type { CommandCatalogEntry } from '../commands/catalogTypes.ts';
 import type { EventMarkerSymbol } from '../eventKinds/eventMarkers.ts';
 import type { EventWindowTarget } from '../eventWindow/eventWindowTarget.ts';
@@ -603,6 +605,52 @@ type PreviewKindDefinition = {
 };
 
 /**
+ * What a setting can offer, and name a code's argument from: the events of the map the message's list is on (null for a
+ * list on no map, as a common event's is) and the database's actors.
+ */
+type MessageCodeSources = {
+  readonly events: readonly CharacterChoice[] | null;
+  readonly actors: readonly NamedRow[];
+};
+
+/**
+ * What a setting a module adds to Show Text is handed: the message's text, its lines joined with line breaks, what takes
+ * a new text, which lands in the command's history as one step, like a burst of typing in the text box, and the map's
+ * events and the actors it can offer.
+ */
+type MessageSettingProps = {
+  readonly text: string;
+  readonly onText: (text: string) => void;
+  readonly sources: MessageCodeSources;
+};
+
+/**
+ * A setting a module adds to every Show Text command, as J-Message-Bubbles adds who the message floats over: a control
+ * drawn under the window's look and place that reads and rewrites the plugin's code in the text, and the words the
+ * preview's chip for that code shows.
+ */
+type MessageSetting = {
+  /**
+   * Unique, prefixed like event kinds.
+   */
+  readonly id: string;
+
+  /**
+   * The control, handed the message's text and the events and actors it can offer.
+   */
+  readonly component: ComponentType<MessageSettingProps>;
+
+  /**
+   * Names one code in the message preview, such as who a bubble floats over, from the map's events and the actors.
+   * @param {string} code The code's name, upper-cased, as the preview reads it.
+   * @param {string | null} argument What its brackets hold, or null for a code without them.
+   * @param {MessageCodeSources} sources The map's events and the actors.
+   * @returns {string | null} The chip's words, or null for a code the setting does not name.
+   */
+  readonly describeCode: (code: string, argument: string | null, sources: MessageCodeSources) => string | null;
+};
+
+/**
  * Where a module adds what it knows. Every id it adds must start with its own id and a dot, so a module can
  * never claim or replace one of the core's kinds.
  */
@@ -721,6 +769,13 @@ type ModuleContributions = {
    * @param {CommentTagDefinition} tag The tag.
    */
   commentTag(tag: CommentTagDefinition): void;
+
+  /**
+   * Adds a setting to every Show Text command, for as long as the module is on, as J-Message-Bubbles adds who the
+   * message floats over.
+   * @param {MessageSetting} setting The setting.
+   */
+  messageSetting(setting: MessageSetting): void;
 };
 
 /**
@@ -784,6 +839,9 @@ export type {
   LiveNotice,
   MapPropertiesBodyProps,
   MapPropertiesSection,
+  MessageCodeSources,
+  MessageSetting,
+  MessageSettingProps,
   ModuleContext,
   ModuleContributions,
   ModuleNotice,

@@ -122,6 +122,70 @@ func SaveSystem(announcer WriteAnnouncer) http.HandlerFunc {
 	}
 }
 
+// SystemStart is the body of PUT /api/system/start: the tile a new game puts the party on, named by
+// System.json's own three top-level fields. The boat's, the ship's and the airship's starts are fields
+// of their own vehicles, and this never touches them.
+type SystemStart struct {
+	StartMapId int `json:"startMapId"`
+	StartX     int `json:"startX"`
+	StartY     int `json:"startY"`
+}
+
+// SaveSystemStart serves PUT /api/system/start: the map editor's "Set player start here", which moves
+// where a new game begins. It answers 204.
+//
+// It is SaveSystem's sibling, held to the same rules for the same reasons: the body is read strictly,
+// every one of its three fields required, and those three are all it takes. They go into System.json
+// as it stands on disk at that moment, every other setting staying exactly as the file holds it, in the
+// layout the file already has, and the write is announced on the change stream with the saving window's
+// id. So a start never puts back names older than the file, just as a rename, which SaveSystem limits to
+// the names, never puts back a start older than the file: each save carries only what it changed.
+//
+// A start the game could never begin on is refused with a 400 before anything is written: map ids
+// start at 1, and a tile is never left of or above the map.
+func SaveSystemStart(announcer WriteAnnouncer) http.HandlerFunc {
+	return func(responseWriter http.ResponseWriter, httpRequest *http.Request) {
+		projectPath, pathErr := GetProjectPath()
+		if pathErr != nil {
+			http.Error(responseWriter, pathErr.Error(), http.StatusBadRequest)
+			return
+		}
+
+		start, ok := readSavedDocument[*SystemStart](responseWriter, httpRequest, wholeObject[*SystemStart])
+		if ok == false {
+			return
+		}
+		if start.StartMapId < 1 || start.StartX < 0 || start.StartY < 0 {
+			http.Error(responseWriter, "startMapId must be at least 1, and startX and startY at least 0", http.StatusBadRequest)
+			return
+		}
+
+		// announce the exact bytes just before they land, so the change they cause carries the client's name.
+		const relativePath = "data/System.json"
+		withdraw := func() {}
+		announce := func(content []byte) {
+			withdraw = announcer.Expect(relativePath, httpRequest.Header.Get(ClientHeader), content)
+		}
+
+		// the start comes from the body, and every other setting from the file as it stands.
+		startOnly := func(current *db.RpgSystem) *db.RpgSystem {
+			current.StartMapId = start.StartMapId
+			current.StartX = start.StartX
+			current.StartY = start.StartY
+			return current
+		}
+		writeErr := store.UpdateInFileLayout(filepath.Join(projectPath, filepath.FromSlash(relativePath)), startOnly, announce)
+		if writeErr != nil {
+			withdraw()
+			var res RestResponse[*db.RpgSystem]
+			res.ToRestResponse(responseWriter, projectPath, writeErr.Error(), nil, http.StatusInternalServerError)
+			return
+		}
+
+		responseWriter.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // SaveMap serves PUT /api/maps/{mapId}: the body is a complete map, written to data/Map###.json and
 // creating the file when the map is new. Sent with If-None-Match: *, it only ever creates: a map whose file exists
 // is refused with a 412 and nothing is written, which is how the editor brings a new map into being without ever

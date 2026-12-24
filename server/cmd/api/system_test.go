@@ -248,3 +248,146 @@ func TestPutSystemIsCreditedToItsWindow(t *testing.T) {
 		t.Error("the save did not write the rename")
 	}
 }
+
+// The start route is the map editor's "Set player start here". It owes the editor the same promises as
+// the names route, from the other side: the three start fields are all it takes, they go into the file
+// as it stands, in whichever layout it has, and nothing else moves, the vehicles' own starts included. A
+// names save sent afterwards from a copy read before it never puts the old start back, and a start the
+// game could never begin on is refused before anything is written.
+
+// systemStartBody is the body of a start moved to map 4, tile (5, 7).
+const systemStartBody = `{"startMapId":4,"startX":5,"startY":7}`
+
+// TestPutSystemStartMovesOnlyTheStart covers MZ's one line: the three top-level fields change, and the
+// boat's, ship's and airship's starts, which share the field names, stay at 0.
+func TestPutSystemStartMovesOnlyTheStart(t *testing.T) {
+	// Arrange.
+	current := newSystemProject(t)
+
+	// Act.
+	response := current.call(t, http.MethodPut, "/api/system/start", systemStartBody)
+
+	// Assert.
+	assertStatus(t, response, http.StatusNoContent)
+	expected := strings.Replace(systemFixture, `"startMapId":1,"startX":8,"startY":6`, `"startMapId":4,"startX":5,"startY":7`, 1)
+	if written := current.read(t, "data/System.json"); written != expected {
+		t.Errorf("the start wrote:\n%s\nexpected:\n%s", written, expected)
+	}
+}
+
+// TestPutSystemStartKeepsTheDataEditorsIndent covers the file as the data editor leaves it, indented:
+// the three lines holding the start change, and every other byte stays as it was.
+func TestPutSystemStartKeepsTheDataEditorsIndent(t *testing.T) {
+	// Arrange- System.json as the data editor's own save writes it.
+	current := newSystemProject(t)
+	assertStatus(t, current.call(t, http.MethodPost, "/api/system", systemFixture, "Content-Type", "application/json"), http.StatusOK)
+	indented := current.read(t, "data/System.json")
+	old := "\n  \"startMapId\": 1,\n  \"startX\": 8,\n  \"startY\": 6,\n"
+	if strings.Count(indented, old) != 1 {
+		t.Fatalf("the data editor no longer writes the start as this test expects:\n%s", indented)
+	}
+
+	// Act.
+	response := current.call(t, http.MethodPut, "/api/system/start", systemStartBody)
+
+	// Assert.
+	assertStatus(t, response, http.StatusNoContent)
+	expected := strings.Replace(indented, old, "\n  \"startMapId\": 4,\n  \"startX\": 5,\n  \"startY\": 7,\n", 1)
+	if written := current.read(t, "data/System.json"); written != expected {
+		t.Errorf("the start wrote:\n%s\nexpected:\n%s", written, expected)
+	}
+}
+
+// TestPutSystemNeverPutsAnOlderStartBack covers a window renaming a switch from a copy read before the
+// start moved: the rename lands, and the start stays where the start route put it.
+func TestPutSystemNeverPutsAnOlderStartBack(t *testing.T) {
+	// Arrange- the names window's copy, read while the start was map 1, renamed afterwards; then the start moves.
+	current := newSystemProject(t)
+	body := string(readEnvelope(t, current.call(t, http.MethodGet, "/api/system", "")).Data)
+	body = strings.Replace(body, `"Door open"`, `"Door shut"`, 1)
+	assertStatus(t, current.call(t, http.MethodPut, "/api/system/start", systemStartBody), http.StatusNoContent)
+
+	// Act.
+	response := current.call(t, http.MethodPut, "/api/system", body)
+
+	// Assert- the rename, over the moved start.
+	assertStatus(t, response, http.StatusNoContent)
+	expected := strings.Replace(systemFixture, `"startMapId":1,"startX":8,"startY":6`, `"startMapId":4,"startX":5,"startY":7`, 1)
+	expected = strings.Replace(expected, `"Door open"`, `"Door shut"`, 1)
+	if written := current.read(t, "data/System.json"); written != expected {
+		t.Errorf("the rename wrote:\n%s\nexpected:\n%s", written, expected)
+	}
+}
+
+// TestPutSystemStartRefusesAStartTheGameCannotBeginOn covers each refusal: no map, a tile off the map's
+// left or top, a field left out or of the wrong kind, and a field the start does not have. Each is a 400
+// naming what is wrong, and the file stays as it was.
+func TestPutSystemStartRefusesAStartTheGameCannotBeginOn(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		fragment string
+	}{
+		{name: "map 0", body: `{"startMapId":0,"startX":5,"startY":7}`, fragment: "startMapId must be at least 1"},
+		{name: "a tile left of the map", body: `{"startMapId":4,"startX":-1,"startY":7}`, fragment: "startX and startY at least 0"},
+		{name: "a tile above the map", body: `{"startMapId":4,"startX":5,"startY":-1}`, fragment: "startX and startY at least 0"},
+		{name: "no row", body: `{"startMapId":4,"startX":5}`, fragment: `missing key "startY"`},
+		{name: "a column that is not a number", body: `{"startMapId":4,"startX":"5","startY":7}`, fragment: "SystemStart.startX"},
+		{name: "a field the start does not have", body: `{"startMapId":4,"startX":5,"startY":7,"startDirection":2}`, fragment: `unknown field "startDirection"`},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// Arrange.
+			current := newSystemProject(t)
+
+			// Act.
+			response := current.call(t, http.MethodPut, "/api/system/start", testCase.body)
+
+			// Assert- a 400 naming what is wrong, and the file as it was.
+			assertStatus(t, response, http.StatusBadRequest)
+			assertBodyContains(t, response, testCase.fragment)
+			if current.read(t, "data/System.json") != systemFixture {
+				t.Error("a refused start still changed System.json")
+			}
+		})
+	}
+}
+
+// TestPutSystemStartNeverWritesOverAFileItCannotRead covers a System.json holding a setting the model
+// does not know: the start cannot go into a file nothing can carry over, so it is refused with the
+// reason, and the file stays byte for byte.
+func TestPutSystemStartNeverWritesOverAFileItCannotRead(t *testing.T) {
+	// Arrange.
+	current := newSystemProject(t)
+	unreadable := strings.Replace(systemFixture, `"windowTone"`, `"optNewFeature":true,"windowTone"`, 1)
+	writeProjectFile(t, current, "data/System.json", unreadable)
+
+	// Act.
+	response := current.call(t, http.MethodPut, "/api/system/start", systemStartBody)
+
+	// Assert.
+	assertStatus(t, response, http.StatusInternalServerError)
+	assertBodyContains(t, response, `optNewFeature`)
+	if current.read(t, "data/System.json") != unreadable {
+		t.Error("a refused start still changed System.json")
+	}
+}
+
+// TestPutSystemStartIsCreditedToItsWindow covers the change stream: a start set by a window comes back
+// carrying that window's id, as every map editor save does.
+func TestPutSystemStartIsCreditedToItsWindow(t *testing.T) {
+	// Arrange.
+	current, server := serve(t)
+	writeProjectFile(t, current, "data/System.json", systemFixture)
+	stream := openStream(t, server.URL)
+
+	// Act.
+	put(t, server.URL+"/api/system/start", systemStartBody, "window-a")
+
+	// Assert.
+	assertEvent(t, stream.next(t), watch.Change{Path: "data/System.json", Kind: watch.KindWrite, Client: "window-a"})
+	if current.read(t, "data/System.json") != strings.Replace(systemFixture, `"startMapId":1,"startX":8,"startY":6`, `"startMapId":4,"startX":5,"startY":7`, 1) {
+		t.Error("the start was not written")
+	}
+}
